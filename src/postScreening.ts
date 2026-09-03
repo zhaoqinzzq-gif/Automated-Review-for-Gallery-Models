@@ -124,7 +124,7 @@ function materialLimitationCanBeReviewed(evaluation: GalleryEvaluation, hasTextu
   return !visibleMaterialDamage && !materialDamageTag && !nonMaterialRejectTag && !nonMaterialGateFailure && !nonMaterialCriticalIssue
 }
 
-export function postScreeningReason(evaluation: GalleryEvaluation, decision: PostScreeningDecision, context?: string, hasTextureResources = evaluation.hasTexture) {
+export function postScreeningReason(evaluation: GalleryEvaluation, decision: PostScreeningDecision, _context?: string, hasTextureResources = evaluation.hasTexture) {
   const texturePresenceConflict = isLegacyTexturePresenceConflict(evaluation, hasTextureResources)
   const classifiedFloating = floatingIssues(evaluation)
   const textureDecision = textureEffectivenessDecision(evaluation)
@@ -152,7 +152,6 @@ export function postScreeningReason(evaluation: GalleryEvaluation, decision: Pos
     const intentionalFloating = classifiedFloating.find(({ disposition }) => disposition === 'intentional')
     if (intentionalFloating) return `人工审核：${intentionalFloating.issue.region}属于具有完整独立语义的设计型悬浮，不作为断件；当前审核来自 AI 原始判定或其他边界条件`
     if (texturePresenceConflict) return '\u4eba\u5de5\u5ba1\u6838\uff1aGLB \u5b9e\u9645\u5305\u542b\u8d34\u56fe\u8d44\u6e90\uff0c\u4f46\u65e7 AI \u7ed3\u679c\u8bef\u5224\u4e3a\u65e0\u8d34\u56fe\uff0c\u5df2\u6392\u9664\u8be5\u9519\u8bef\u60e9\u7f5a'
-    if (isReliefProfile(evaluation, context)) return '\u4eba\u5de5\u5ba1\u6838\uff1a\u6b63\u9762\u6d6e\u96d5\u6216\u80cc\u9762\u7b80\u5316\u5c55\u793a\u7c7b\u578b'
     if (!hasTextureResources || evaluation.materialEvidence.level === 'weak_monochrome' || (evaluation.materialEvidence.level === 'stylized_limited' && !isEffectivelyStylizedMaterial(evaluation.materialEvidence))) return '人工审核：材质表达对结构或语义的支持不足，但当前未发现足以直接拒绝的外观损坏'
     return '\u4eba\u5de5\u5ba1\u6838\uff1a\u8fbe\u5230\u8fb9\u754c\u6761\u4ef6\uff0c\u9700\u4eba\u5de5\u786e\u8ba4'
   }
@@ -187,7 +186,6 @@ export function applyPostScreening(evaluation: GalleryEvaluation, context?: stri
   if (intentionalFloatingCorrection) return 'REVIEW'
   if (materialReviewCorrection) return 'REVIEW'
   if (texturePresenceConflict) return 'REVIEW'
-  if (reliefProfile && evaluation.eligibilityDecision === 'PASS') return 'REVIEW'
   if (!hasTextureResources || evaluation.materialEvidence.level === 'weak_monochrome' || (evaluation.materialEvidence.level === 'stylized_limited' && !isEffectivelyStylizedMaterial(evaluation.materialEvidence))) return 'REVIEW'
   return evaluation.eligibilityDecision
 }
