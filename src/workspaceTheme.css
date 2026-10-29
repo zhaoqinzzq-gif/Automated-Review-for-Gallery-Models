@@ -1,0 +1,160 @@
+/* Local presentation only. Palette reference: Tripo Studio, 2026-10-22.
+   Official tokens: gray-2 #101114, gray-3 #1b1d20, gray-4 #27292c,
+   yellow-1 #f9cf00, yellow-2 #fad933. Rendering/evaluation lighting is unchanged. */
+:root { color-scheme:dark; background:#101114; }
+.workspace-app {
+  --workspace-bg:#101114;
+  --workspace-panel:#1b1d20;
+  --workspace-raised:#27292c;
+  --workspace-hover:#323438;
+  --workspace-line:#36383c;
+  --workspace-line-hover:#55585d;
+  --workspace-text:#f2f2f2;
+  --workspace-secondary:#c3c5c9;
+  --workspace-muted:#a0a4ab;
+  --workspace-accent:#f9cf00;
+  --workspace-accent-hover:#fad933;
+  --workspace-accent-ink:#171400;
+  --workspace-selection:#302c1a;
+  --workspace-selection-line:#8f7924;
+  --workspace-pass:#81d9ad;
+  --workspace-pass-bg:#1c3028;
+  --workspace-review:#f0c778;
+  --workspace-review-bg:#322b1d;
+  --workspace-reject:#ffaaa6;
+  --workspace-reject-bg:#352326;
+  color:var(--workspace-text);
+  background:var(--workspace-bg);
+  accent-color:var(--workspace-accent);
+  scrollbar-color:#51545a var(--workspace-panel);
+}
+.workspace-app ::selection { color:var(--workspace-accent-ink); background:var(--workspace-accent); }
+.workspace-app :is(button,select,input,textarea) { color:var(--workspace-text); border-color:var(--workspace-line); background:var(--workspace-raised); }
+.workspace-app :is(input,textarea)::placeholder { color:var(--workspace-muted); opacity:1; }
+.workspace-app button:not(:disabled):hover { background:var(--workspace-hover); border-color:var(--workspace-line-hover); }
+.workspace-app button.primary { color:var(--workspace-accent-ink); background:var(--workspace-accent); border-color:var(--workspace-accent); }
+.workspace-app button.primary:not(:disabled):hover { color:var(--workspace-accent-ink); background:var(--workspace-accent-hover); border-color:var(--workspace-accent-hover); }
+.workspace-app :is(button,input,select,textarea,summary,a):focus-visible { outline:2px solid var(--workspace-accent); outline-offset:3px; }
+.workspace-app :is(a,.issue-evidence-grid a,.tripo-download-link) { color:var(--workspace-accent-hover); }
+.workspace-app .danger-action { color:var(--workspace-reject); }
+.workspace-app :is(.workspace-topbar,.workspace-sidebar,.model-workspace,.workspace-empty,.selected-evidence-panel,.workspace-menu-content,.workspace-dialog,.workspace-dialog > header) {
+  color:var(--workspace-text); background:var(--workspace-panel); border-color:var(--workspace-line);
+}
+.workspace-app .model-workspace { box-shadow:0 6px 28px #0002; }
+.workspace-app .workspace-menu-content { box-shadow:0 12px 35px #0006; }
+.workspace-app .workspace-dialog { box-shadow:0 22px 90px #0008; }
+.workspace-app .workspace-dialog::backdrop { background:#0009; }
+.workspace-app .brand-mark { background:var(--workspace-accent); color:var(--workspace-accent-ink); }
+.workspace-app .workspace-brand h1,.workspace-app .workspace-model-identity h2 { color:var(--workspace-text); }
+.workspace-app .workspace-brand .connection-status { color:var(--workspace-muted); background:transparent; border-color:transparent; }
+.workspace-app .connection-status i { background:var(--workspace-review); }
+.workspace-app .connection-status.ready i { background:var(--workspace-pass); }
+.workspace-app :is(.workspace-menu > summary,.workspace-search,.workspace-filters,.workspace-list-footer,.workspace-disclosure,.local-evidence-card,.orientation-controls) { border-color:var(--workspace-line); }
+.workspace-app .workspace-menu > summary { color:var(--workspace-secondary); background:var(--workspace-raised); }
+.workspace-app .workspace-menu > summary:hover { color:var(--workspace-text); background:var(--workspace-hover); }
+.workspace-app :is(.icon-action,.workspace-search button,.workspace-menu-content button) { background:transparent; }
+.workspace-app .workspace-search { background:var(--workspace-bg); }
+.workspace-app .workspace-search input { background:transparent; }
+.workspace-app .workspace-filters button { color:var(--workspace-secondary); background:var(--workspace-raised); border-color:transparent; }
+.workspace-app .workspace-filters button[aria-pressed=true] { color:var(--workspace-accent); background:var(--workspace-selection); border-color:var(--workspace-selection-line); }
+.workspace-app .workspace-model-row { background:transparent; border-color:transparent; }
+.workspace-app .workspace-model-row:not(:disabled):hover { background:var(--workspace-raised); border-color:var(--workspace-line); }
+.workspace-app .workspace-model-row.selected { background:var(--workspace-selection); border-color:var(--workspace-selection-line); box-shadow:inset 3px 0 var(--workspace-accent); }
+.workspace-app .model-row-copy > strong { color:var(--workspace-text); }
+.workspace-app :is(.model-row-top,.model-row-bottom,.workspace-list-footer,.workspace-list-empty) { color:var(--workspace-muted); }
+.workspace-app .model-row-thumbnail { color:var(--workspace-muted); background:var(--workspace-raised); border-color:var(--workspace-line); }
+.workspace-app .workspace-model-row.selected .model-row-thumbnail { border-color:var(--workspace-selection-line); }
+.workspace-app .row-decision.pass { color:var(--workspace-pass); }
+.workspace-app .row-decision.review { color:var(--workspace-review); }
+.workspace-app .row-decision.reject { color:var(--workspace-reject); }
+.workspace-app :is(.workspace-list-footer button,.workspace-model-navigation button) { color:var(--workspace-secondary); background:var(--workspace-raised); }
+.workspace-app :is(.workspace-sidebar h2 span,.workspace-model-kicker,.last-evaluated,.appeal-metric span,.secondary-scores span,.workspace-model-facts dt,.workspace-empty p) { color:var(--workspace-muted); }
+.workspace-app .appeal-metric strong,.workspace-app .workspace-model-facts dd { color:var(--workspace-text); }
+.workspace-app .workspace-empty > div { color:var(--workspace-accent); }
+.workspace-app .gate-pill.pass { color:var(--workspace-pass); background:var(--workspace-pass-bg); }
+.workspace-app .gate-pill.review { color:var(--workspace-review); background:var(--workspace-review-bg); }
+.workspace-app .gate-pill.reject { color:var(--workspace-reject); background:var(--workspace-reject-bg); }
+.workspace-app .gate-pill.untested { color:var(--workspace-secondary); background:var(--workspace-raised); }
+.workspace-app .workspace-verdict { background:var(--workspace-pass-bg); border-color:#3f7c5d; }
+.workspace-app .workspace-verdict.verdict-review { background:var(--workspace-review-bg); border-color:#98773e; }
+.workspace-app .workspace-verdict.verdict-reject { background:var(--workspace-reject-bg); border-color:#a95d5c; }
+.workspace-app .workspace-verdict > b { color:var(--workspace-pass); }
+.workspace-app .workspace-verdict.verdict-review > b { color:var(--workspace-review); }
+.workspace-app .workspace-verdict.verdict-reject > b { color:var(--workspace-reject); }
+.workspace-app .workspace-verdict > p { color:var(--workspace-text); }
+.workspace-app .workspace-verdict summary { color:var(--workspace-secondary); }
+.workspace-app .workspace-running { color:var(--workspace-accent); }
+.workspace-app .workspace-running small { color:var(--workspace-muted); }
+.workspace-app .activity-dot { background:var(--workspace-accent); }
+.workspace-app :is(.workspace-connection-alert,.coverage-gaps) { color:var(--workspace-review); background:var(--workspace-review-bg); border-color:#705b32; }
+.workspace-app .workspace-batch-status { color:var(--workspace-secondary); background:var(--workspace-raised); border-color:var(--workspace-line); }
+.workspace-app .workspace-error { color:var(--workspace-reject); background:var(--workspace-reject-bg); border-color:#754345; }
+.workspace-app .viewer-section-toolbar { color:var(--workspace-secondary); background:var(--workspace-raised); border-color:var(--workspace-line); }
+.workspace-app .viewer-section-toolbar button { color:var(--workspace-secondary); background:transparent; }
+.workspace-app :is(.main-model-viewer,.main-model-stage) { background:var(--workspace-bg); }
+.workspace-app :is(.main-viewer-toolbar,.main-viewer-status) { background:var(--workspace-panel); border-color:var(--workspace-line); color:var(--workspace-muted); }
+.workspace-app .main-viewer-toolbar strong { color:var(--workspace-secondary); }
+.workspace-app .main-viewer-toolbar button { color:var(--workspace-secondary); background:var(--workspace-raised); border-color:var(--workspace-line); }
+.workspace-app .main-viewer-toolbar button:not(:disabled):hover { color:var(--workspace-text); background:var(--workspace-hover); }
+.workspace-app .main-viewer-toolbar button[aria-pressed=true] { color:var(--workspace-accent); border-color:var(--workspace-selection-line); background:var(--workspace-selection); }
+.workspace-app .main-model-canvas canvas:focus-visible { outline-color:var(--workspace-accent); }
+.workspace-app .model-loading { color:var(--workspace-secondary); }
+.workspace-app .model-loading i { background:var(--workspace-raised); }
+.workspace-app .model-loading em { background:var(--workspace-accent); }
+.workspace-app .model-error { color:var(--workspace-reject); }
+.workspace-app .local-evidence-gallery { background:transparent; }
+.workspace-app :is(.local-evidence-gallery h3,.evidence-item-heading b) { color:var(--workspace-text); }
+.workspace-app :is(.local-evidence-gallery header > span,.evidence-reason,.evidence-empty-state) { color:var(--workspace-muted); }
+.workspace-app .local-evidence-card { border-color:var(--workspace-line); }
+.workspace-app .local-evidence-card > p { color:var(--workspace-secondary); }
+.workspace-app .evidence-item-heading .acceptance-tag { color:var(--workspace-secondary); background:var(--workspace-raised); }
+.workspace-app .evidence-item-heading .acceptance-tag.reject { color:var(--workspace-reject); background:var(--workspace-reject-bg); }
+.workspace-app .evidence-item-heading .acceptance-tag.review { color:var(--workspace-review); background:var(--workspace-review-bg); }
+.workspace-app .evidence-item-heading .acceptance-tag.accepted { color:var(--workspace-pass); background:var(--workspace-pass-bg); }
+.workspace-app .issue-image-button { background:var(--workspace-bg); }
+.workspace-app .issue-image-button[aria-pressed=true] { border-color:var(--workspace-accent); }
+.workspace-app .issue-evidence-grid figcaption { color:var(--workspace-muted); }
+.workspace-app :is(.workspace-disclosure > summary,.workspace-disclosure-body > p) { color:var(--workspace-secondary); }
+.workspace-app .workspace-disclosure > summary:hover { color:var(--workspace-text); }
+.workspace-app .dimension-bars i { background:var(--workspace-raised); }
+.workspace-app .dimension-bars em { background:var(--workspace-accent); }
+.workspace-app :is(.score-buttons button.active,.score-buttons button.active:hover) { color:var(--workspace-accent-ink); border-color:var(--workspace-accent); background:var(--workspace-accent); }
+.workspace-app :is(.raw-evaluation-report pre,.workspace-error pre) { color:var(--workspace-secondary); background:var(--workspace-bg); }
+/* Match the existing, on-demand tools/dialogs without changing their structure. */
+.workspace-app :is(.input-image-strip,.tripo-projects article,.material-evidence,.evidence-issues article,.ai-summary-grid > div,.integrity-gates > div,.component-download-notice) { color:var(--workspace-text); background:var(--workspace-raised); border-color:var(--workspace-line); }
+.workspace-app :is(.manual-panel span,.manual-panel label,.input-image-strip p,.input-image-strip figcaption,.input-image-strip small,.orientation-controls p,.tripo-input-summary,.tripo-id-actions small,.tripo-pool > header span,.tripo-projects span,.classification-status,.classification-source-note,.current-policy-details small,.component-download-meta,.component-download-status) { color:var(--workspace-muted); }
+.workspace-app :is(.tripo-id-import textarea,.orientation-controls input,.orientation-controls select,.input-image-strip select,.manual-panel select,.component-download-copy-row input,.component-download-alternative textarea,.component-download-platform-label select) { color:var(--workspace-text); background:var(--workspace-bg); border-color:var(--workspace-line); }
+.workspace-app :is(.tripo-id-import,.component-download-alternative) { border-color:var(--workspace-line); }
+.workspace-app .tripo-projects button { color:var(--workspace-accent-ink); background:var(--workspace-accent); border-color:var(--workspace-accent); }
+.workspace-app :is(.tripo-projects button,.component-download-copy-row button):not(:disabled):hover { color:var(--workspace-accent-ink); background:var(--workspace-accent-hover); border-color:var(--workspace-accent-hover); }
+.workspace-app :is(.tripo-message.error,.tripo-input-summary.invalid,.tripo-import-failures) { color:var(--workspace-reject); }
+.workspace-app .tripo-import-failures { background:var(--workspace-reject-bg); border-color:#754345; }
+.workspace-app :is(.tripo-message,.tripo-download-link) { background:var(--workspace-raised); border-color:var(--workspace-line); }
+.workspace-app .component-download-dialog,.workspace-app .evidence-viewer-dialog { color:var(--workspace-text); background:var(--workspace-panel); border-color:var(--workspace-line); }
+.workspace-app .component-download-copy-row button { color:var(--workspace-accent-ink); background:var(--workspace-accent); border-color:var(--workspace-accent); }
+.workspace-app .component-download-mac-warning { color:var(--workspace-review); background:var(--workspace-review-bg); }
+.workspace-app :is(.ai-copy,.material-evidence p,.material-evidence span,.evidence-issues p,.evidence-issues small,.integrity-gates p,.integrity-gates span) { color:var(--workspace-secondary); }
+.workspace-app :is(.ai-report,.ai-panel,.material-evidence,.evidence-issues article,.observation-trace) { border-color:var(--workspace-line); }
+
+.workspace-app .tripo-id-import { background:transparent; }
+.workspace-app .tripo-id-import label > span { color:var(--workspace-secondary); }
+.workspace-app .tripo-message { color:var(--workspace-pass); }
+.workspace-app .tripo-message.error { color:var(--workspace-reject); }
+.workspace-app :is(.ai-copy p,.ai-copy ul,.material-evidence > div b,.evidence-issues article > div b) { color:var(--workspace-secondary); }
+.workspace-app :is(.material-evidence > div span,.evidence-issues article > div span) { background:var(--workspace-bg); color:var(--workspace-muted); }
+.workspace-app .integrity-gates article { background:var(--workspace-pass-bg); border-color:var(--workspace-line); border-top-color:var(--workspace-pass); }
+.workspace-app .integrity-gates article.is-review { background:var(--workspace-review-bg); border-top-color:var(--workspace-review); }
+.workspace-app .integrity-gates article.is-fail { background:var(--workspace-reject-bg); border-top-color:var(--workspace-reject); }
+.workspace-app .rejection-reasons { color:var(--workspace-reject); border-color:#754345; background:var(--workspace-reject-bg); }
+.workspace-app .evidence-issues header strong { color:var(--workspace-reject); }
+
+.workspace-app .component-quick-download { color:var(--workspace-secondary); background:var(--workspace-raised); border-color:var(--workspace-line); }
+.workspace-app .component-quick-download:hover { color:var(--workspace-text); background:var(--workspace-hover); border-color:var(--workspace-line-hover); }
+.workspace-app .component-help-trigger { color:var(--workspace-secondary); background:transparent; }
+.workspace-app .component-platform-picker button[aria-pressed=true] { color:var(--workspace-accent); background:var(--workspace-selection); border-color:var(--workspace-selection-line); }
+.workspace-app .component-package-row { background:var(--workspace-bg); }
+.workspace-app .component-download-primary { color:var(--workspace-accent-ink); background:var(--workspace-accent); }
+.workspace-app .component-download-primary:hover { color:var(--workspace-accent-ink); background:var(--workspace-accent-hover); }
+.workspace-app .component-help :is(code,kbd),.workspace-app .component-daily-use { background:var(--workspace-raised); }
+.workspace-app .component-help .component-download-alternative { border-color:var(--workspace-line); }
+.workspace-app .component-help .component-download-status { color:var(--workspace-secondary); }

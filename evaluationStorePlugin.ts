@@ -1,7 +1,9 @@
 import fs from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
+import { gen3dDataDir, gen3dModelsDir, modelStorageSettingsPath } from './storagePaths.ts'
 
 export type StoredEvaluation = {
   modelId: string
@@ -30,12 +32,18 @@ async function readBody(request: IncomingMessage) {
 }
 
 function storePath() {
-  return path.join(process.cwd(), 'data', 'ai-evaluations.json')
+  return path.join(gen3dDataDir(process.cwd()), 'ai-evaluations.json')
+}
+
+function storeRevision() {
+  return [storePath(), modelStorageSettingsPath(process.cwd()), path.join(gen3dModelsDir(process.cwd()), 'manifest.json')].map(file => {
+    try { const info = fs.statSync(file); return info.mtimeMs + ':' + info.size } catch { return 'missing' }
+  }).join('|')
 }
 
 function readStore(): EvaluationStore {
   const filePath = storePath()
-  const recoveryPath = path.join(process.cwd(), 'data', 'ai-evaluations.recovery.json')
+  const recoveryPath = path.join(gen3dDataDir(process.cwd()), 'ai-evaluations.recovery.json')
   for (const candidate of [filePath, recoveryPath]) {
     if (!fs.existsSync(candidate)) continue
     try {
@@ -58,7 +66,7 @@ function writeStore(store: EvaluationStore) {
 
 function clearStore() {
   writeStore({})
-  const recoveryPath = path.join(process.cwd(), 'data', 'ai-evaluations.recovery.json')
+  const recoveryPath = path.join(gen3dDataDir(process.cwd()), 'ai-evaluations.recovery.json')
   fs.writeFileSync(recoveryPath, '{}\n', 'utf8')
 }
 
@@ -70,9 +78,15 @@ export function getStoredEvaluation(fileName?: string) {
 export function saveStoredEvaluation(record: StoredEvaluation) {
   const operation = writeQueue.then(() => {
     const evaluations = readStore()
+    const previous=evaluations[record.fileName]
+    if(previous){
+      const history=path.join(gen3dDataDir(process.cwd()),'evaluation-history',createHash('sha256').update(record.fileName).digest('hex'))
+      fs.mkdirSync(history,{recursive:true})
+      fs.writeFileSync(path.join(history,Date.now()+'-'+randomUUID()+'.json'),JSON.stringify(previous),{flag:'wx'})
+    }
     evaluations[record.fileName] = record
     writeStore(evaluations)
-    const recoveryPath = path.join(process.cwd(), 'data', 'ai-evaluations.recovery.json')
+    const recoveryPath = path.join(gen3dDataDir(process.cwd()), 'ai-evaluations.recovery.json')
     fs.copyFileSync(storePath(), recoveryPath)
     return Object.keys(evaluations).length
   })
@@ -84,10 +98,25 @@ export function evaluationStorePlugin(): Plugin {
   return {
     name: 'gallery-evaluation-store',
     configureServer(server) {
+      server.middlewares.use('/api/evaluation-failures',async(request,response)=>{
+        if(request.method!=='POST')return sendJson(response,405,{ok:false,error:'POST required'})
+        try {
+          const chunks:Buffer[]=[];let size=0
+          for await(const chunk of request){const b=Buffer.from(chunk);size+=b.length;if(size>16384)return sendJson(response,413,{ok:false,error:'Too large'});chunks.push(b)}
+          const raw=JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          const clean=(v:unknown)=>typeof v==='string'?v.replace(/Bearer\s+\S+/gi,'Bearer [redacted]').replace(/https?:\/\/\S+/g,'[URL]').replace(/(?:sk-|gdn_)[A-Za-z0-9_-]+/g,'[redacted]').slice(0,1500):''
+          const record={modelId:clean(raw.modelId),fileName:clean(raw.fileName),stage:clean(raw.stage),message:clean(raw.message),at:new Date().toISOString()}
+          const dir=path.join(gen3dDataDir(process.cwd()),'evaluation-failures');fs.mkdirSync(dir,{recursive:true})
+          fs.writeFileSync(path.join(dir,Date.now()+'-'+randomUUID()+'.json'),JSON.stringify(record),{flag:'wx'})
+          return sendJson(response,200,{ok:true})
+        } catch {return sendJson(response,500,{ok:false,error:'Unable to record failure'})}
+      })
       server.middlewares.use('/api/evaluations', async (request, response) => {
         if (request.method === 'GET') {
+          const revision = storeRevision()
+          if (request.url?.includes('revision=1')) return sendJson(response, 200, { ok: true, revision })
           const evaluations = readStore()
-          return sendJson(response, 200, { ok: true, count: Object.keys(evaluations).length, evaluations })
+          return sendJson(response, 200, { ok: true, revision, count: Object.keys(evaluations).length, evaluations })
         }
         if (request.method === 'DELETE') {
           try {

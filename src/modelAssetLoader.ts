@@ -1,5 +1,10 @@
-import { LoadingManager } from 'three'
-import type { Object3D } from 'three'
+import { Group, LoadingManager } from 'three'
+import { auditMaterialBytes, type MaterialResourceAudit } from './materialResourceAudit'
+import { auditLoadedMaterialResources } from './materialResourceLoaded'
+import type { Object3D, AnimationClip, SkinnedMesh } from 'three'
+import { sourceSkinAuditPlugin } from './gltfSkinAudit.ts'
+import { auditFbxSkinWeights } from './fbxSkinAudit.ts'
+import { summarizeSkinWeights, type SkinWeightAudit, type RigInfo } from './skinWeightAudit.ts'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
@@ -9,10 +14,42 @@ function resourcePath(url: string) {
   return resolved.href.slice(0, resolved.href.lastIndexOf('/') + 1)
 }
 
-function parseGltf(data: ArrayBuffer, url: string) {
-  return new Promise<Object3D>((resolve, reject) => {
-    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(data, resourcePath(url), (gltf) => resolve(gltf.scene), reject)
+async function parseGltf(data: ArrayBuffer, url: string) {
+  let skinAudit: SkinWeightAudit = summarizeSkinWeights('gltf_accessor', [], '未完成源权重检查')
+  const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+    .register(sourceSkinAuditPlugin(audit => { skinAudit = audit }))
+    .parseAsync(data, resourcePath(url))
+  // Clips live on the GLTF result, not on its scene. Do not discard them.
+  gltf.scene.animations = gltf.animations
+  gltf.scene.userData.skinWeightAudit = skinAudit
+  return gltf.scene
+}
+
+export function describeRig(root: Object3D, clips: AnimationClip[] = root.animations): RigInfo {
+  let boneCount = 0, skinnedMeshCount = 0
+  const joints = new Set<Object3D>()
+  root.traverse(object => {
+    if ('isBone' in object && object.isBone) boneCount++
+    if ('isSkinnedMesh' in object && object.isSkinnedMesh) {
+      skinnedMeshCount++
+      for (const bone of (object as SkinnedMesh).skeleton?.bones ?? []) joints.add(bone)
+    }
   })
+  return { boneCount, boundJointCount: joints.size, skinnedMeshCount, animationCount: clips.length,
+    clips: clips.map((clip,index) => ({ index, name: clip.name || `动作 ${index+1}`, duration: clip.duration, tracks: clip.tracks.length })) }
+}
+
+function orientModel(model: Object3D, url: string, source: MaterialResourceAudit) {
+  const frontYaw = Number(new URL(url, window.location.href).searchParams.get('frontYaw') || 0)
+  const root = new Group()
+  root.rotation.y = -(Number.isFinite(frontYaw) ? frontYaw : 0) * Math.PI / 180
+  root.add(model)
+  root.animations = [...model.animations]
+  root.userData.rig = describeRig(model, root.animations)
+  root.userData.skinWeightAudit = model.userData.skinWeightAudit ?? summarizeSkinWeights('unknown', [], '没有取得源权重数据')
+  root.userData.materialResources = auditLoadedMaterialResources(model, source).audit
+  root.updateMatrixWorld(true)
+  return root
 }
 
 export async function loadModelAsset(url: string, onProgress?: (progress: number) => void) {
@@ -45,7 +82,9 @@ export async function loadModelAsset(url: string, onProgress?: (progress: number
   }
 
   const header = new TextDecoder('ascii').decode(new Uint8Array(data, 0, Math.min(32, data.byteLength)))
-  if (header.startsWith('Kaydara FBX Binary')) {
+  const materialResources = auditMaterialBytes(new Uint8Array(data))
+  const asciiFbx = /(?:^; FBX|FBXHeaderExtension\s*:)/m.test(new TextDecoder().decode(new Uint8Array(data, 0, Math.min(2048, data.byteLength))))
+  if (header.startsWith('Kaydara FBX Binary') || asciiFbx) {
     const manager = new LoadingManager()
     let pendingTextures = 0
     let loadedTextures = 0
@@ -62,15 +101,17 @@ export async function loadModelAsset(url: string, onProgress?: (progress: number
       itemEnd(itemUrl)
       if (loadedTextures >= pendingTextures) resolveTextures?.()
     }
+    const skinWeightAudit = auditFbxSkinWeights(new Uint8Array(data))
     const model = new FBXLoader(manager).parse(data, resourcePath(url))
+    model.userData.skinWeightAudit = skinWeightAudit
     if (pendingTextures > loadedTextures) await texturesReady
     onProgress?.(100)
-    return model
+    return orientModel(model, url, materialResources)
   }
   if (header.startsWith('glTF') || header.trimStart().startsWith('{')) {
     const model = await parseGltf(data, url)
     onProgress?.(100)
-    return model
+    return orientModel(model, url, materialResources)
   }
   throw new Error(`Unsupported model content: ${header.replace(/[^ -~]/g, '.').slice(0, 24)}`)
 }

@@ -1,4 +1,9 @@
-﻿import type { ModelInspection } from './modelAnalysis'
+import type { ModelInspection } from './modelAnalysis.ts'
+
+import type { ReferenceAssessment } from './referencePolicy.ts'
+import type { IssueLocation, IssueScreenshot } from './issueEvidence.ts'
+import type { InspectionTarget, LocalReview } from './localInspection.ts'
+import type { AutonomousReview } from './autonomousReview.ts'
 
 export type GalleryVisualType = 'hard-surface' | 'character' | 'organic' | 'vehicle' | 'prop'
 export type GalleryGate = 'GALLERY_FEATURED' | 'GALLERY_CANDIDATE' | 'GALLERY_REVIEW' | 'GALLERY_REJECT'
@@ -69,7 +74,10 @@ export const galleryIssueCategories = [
 export type GalleryIssueCategory = typeof galleryIssueCategories[number]
 
 export interface GalleryIssueEvidence {
+  locations?: IssueLocation[]
+  screenshot?: IssueScreenshot
   category: GalleryIssueCategory
+  primaryDimension?: 'contour' | 'shape' | 'surface' | 'material' | 'multiview'
   region: string
   severity: number
   affectedArea: number
@@ -120,7 +128,21 @@ export interface IntegrityGateResult {
 export type IntegrityGateResults = Record<IntegrityGateKey, IntegrityGateResult>
 
 export interface GalleryEvaluation {
-  /** Calibrated probability that a professional reviewer retains this model for second-stage selection. */
+  /** Local source-data diagnostics; not a visual AI judgment and never a score boost. */
+  skinWeightAudit?: import('./skinWeightAudit.ts').SkinWeightAudit
+  rig?: import('./skinWeightAudit.ts').RigInfo
+  materialResources?: import('./materialResourceAudit.ts').MaterialResourceAudit
+  observationBudget?: import('./observationBudget.ts').ObservationBudget
+  policyDecision?: import('./assessmentPolicy.ts').PolicyDecision
+  autonomousReview?: AutonomousReview
+  inspectionTargets?: InspectionTarget[]
+  localReview?: LocalReview
+  supplementalEvidence?: Array<{ region: string; rationale: string; screenshot: IssueScreenshot }>
+  rulesVersion?: string
+  evidenceFingerprint?: string
+  referenceAssessment?: ReferenceAssessment
+  referenceImage?: { status: 'available' | 'unavailable' | 'error'; reason: string; file?: string; digest?: string }
+  /** Model-estimated retention score; not a statistically calibrated probability. */
   score: number
   retentionProbability: number
   visualScore: number
@@ -165,11 +187,11 @@ export function isHardRejectIssueTag(tag: string) {
 }
 
 export const galleryDimensions = [
-  { key: 'contour', label: '轮廓', weight: 18, description: '外形是否完整、稳定、无碎片、无异常尖刺，构图是否完整入镜。' },
-  { key: 'shape', label: '形体', weight: 24, description: '是否有变形、穿插、破洞、漂浮组件、比例异常或关键结构错误。' },
-  { key: 'surface', label: '表面', weight: 17, description: '是否出现黑面、折痕、面片化、法线异常、凹凸或高光断裂。' },
-  { key: 'material', label: '材质', weight: 25, description: '明暗、高光、纹理、颜色、透明和材质区分是否符合视觉预期。' },
-  { key: 'multiview', label: '完整度', weight: 16, description: '正侧背多视角是否都完整、稳定，细节与材质是否均衡。' },
+  { key: 'contour', label: '轮廓', weight: 18, description: '结合输入图理解目标外形，检查轮廓完整性与异常碎片，不因透视差异扣分。' },
+  { key: 'shape', label: '形体', weight: 24, description: '结合设计判断部件、比例与连接；区分有意夸张或悬浮和真实生成缺陷。' },
+  { key: 'surface', label: '表面', weight: 17, description: '检查几何连续性、法线与明暗稳定性，不把低多边形风格或纹理简单当作表面损坏。' },
+  { key: 'material', label: '材质', weight: 25, description: '判断设计所需颜色、边界和材质信息是否正确实现，不要求额外的写实纹理。' },
+  { key: 'multiview', label: '完整度', weight: 16, description: '检查模型自身的多视角完整性与一致性；不由单张输入图推断看不到的背面。' },
 ]
 
 const issueLabels: Record<string, string> = {

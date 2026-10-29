@@ -1,15 +1,37 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { CSSProperties } from 'react'
 import { useRef } from 'react'
 import './workbench.css'
+import './workspace.css'
+import './workspaceTheme.css'
+import './workspaceInspection.css'
+import { ModelWorkspaceDetails, type DetailTab } from './ModelWorkspaceDetails'
+import { WorkspaceDialog, WorkspaceDisclosure, WorkspaceMenu } from './WorkspaceControls'
+import { RawEvaluationReport } from './RawEvaluationReport'
+import { ObservationDetails } from './ObservationDetails'
+import { modelKey, matchesModelQuery, readableModelName, readWorkspaceNavigation, rememberWorkspaceNavigation, resolveWorkspaceSelection, queueForDecision, formatEvaluationTime, conciseDecisionReason, sortByAppealDescending } from './workspacePresentation'
+import { ComponentDownload } from './ComponentDownload'
+import { ModelStorageSettings, ModelStorageImportLocation } from './ModelStorageSettings'
+import { holdModelStorage } from './modelStorageApi'
+import { ModelThumbnail } from './ModelThumbnail'
+import { modelThumbnailIdentity } from './modelThumbnailCache'
 import { runAiGalleryJudge } from './aiGalleryJudge'
+import { startLocalTiming } from './publicTimingAdapter'
+import { runConcurrentEvaluations } from './concurrentEvaluation'
+import { parseTripoProjectInputs } from './tripoProjectInput'
+import { galleryRulesVersion } from './referencePolicy'
+import { focusedRulesVersion } from './focusedReview'
+import { efficientRulesVersion } from './efficientReview'
+import { assessmentPolicyVersion } from './assessmentPolicy'
+import { classifyAsIs, type AsIsClassification } from './asIsClassification'
+import { ClassificationDetails } from './ClassificationDetails'
+import { IssueEvidencePanel } from './IssueEvidencePanel'
+import { LocalEvidenceGallery } from './LocalEvidenceGallery'
 import {
   loadCalibrationCases,
   saveCalibrationCases,
   selectCalibrationCases,
   upsertCalibrationCase,
 } from './calibrationCases'
-import { createGalleryEvidencePackage } from './evidencePackage'
 import {
   evaluateGalleryCandidate,
   isEffectivelyStylizedMaterial,
@@ -17,14 +39,20 @@ import {
   type GalleryVisualType,
 } from './galleryEvaluation'
 import { analyzeModel, demoModelInspections, type ModelInspection } from './modelAnalysis'
-import { ModelPreview, ModelSnapshot } from './ModelViewer'
-import { cancelPendingPreviewRenders } from './modelEvidenceRenderer'
-import type { ModelView } from './modelViews'
+import { ModelPreview, type ModelEvidenceView, type SelectModelEvidence } from './ModelViewer'
+import { pendingDefectEvidence, visibleDefectEvidence } from './defectEvidence'
+import { cancelPendingPreviewRenders, inspectModelResources } from './modelEvidenceRenderer'
+import { agentFetch, agentUrl, readAgentHealth, hasOwnEvaluationProxy } from './agentApi'
+import { ViewCalibrationPanel, type CalibratableModel } from './ViewCalibrationPanel'
+import { calibratedModelUrl } from './viewCalibration'
+import { skinDowngradeReason } from './skinWeightPolicy.ts'
+import { summarizeSkinWeights } from './skinWeightAudit.ts'
+import { SkinWeightDetails } from './SkinWeightDetails.tsx'
 import { applyPostScreening, getFloatingDisposition, postScreeningReason, type PostScreeningDecision } from './postScreening'
 
 type QueueKey = 'untested' | 'rejected' | 'review' | 'passed'
 
-type RatingRow = {
+type RatingRow = CalibratableModel & {
   id: string
   prompt: string
   visual: GalleryVisualType
@@ -33,20 +61,30 @@ type RatingRow = {
   fileSize?: number
   updatedAt?: string
   meshCount?: number
+  requiresRigInspection?: boolean
+  rig?: import('./skinWeightAudit').RigInfo
+  skinWeightAudit?: import('./skinWeightAudit').SkinWeightAudit
   triangleCount?: number
   textureCount?: number
+  materialResources?: import('./materialResourceAudit').MaterialResourceAudit
   materialCount?: number
   uvMeshCount?: number
+  inputImageUrls?: string[]
+  inputImageStatus?: 'ready' | 'unavailable' | 'error'
+  inputImageMessage?: string
 }
 
 type AiJudgeState = {
+  progress?: string
   status: 'loading' | 'ready' | 'error'
   evaluation?: GalleryEvaluation
   model?: string
+  evaluatedAt?: string
   error?: string
 }
 
 type BatchJudgeState = {
+  kind: 'pending' | 'rerun'
   running: boolean
   total: number
   completed: number
@@ -76,6 +114,9 @@ type TripoImportResponse = {
   alreadyImported?: boolean
   fileName?: string
   fileSize?: number
+  inputImageCount?: number
+  inputImageStatus?: 'ready' | 'unavailable' | 'error'
+  inputImageMessage?: string
   error?: string
 }
 
@@ -100,23 +141,12 @@ type StoredEvaluation = {
 }
 
 const aiJudgeModels = [
-  { value: 'gpt-5.6', label: 'GPT-5.6' },
-  { value: 'gpt-5.4', label: 'GPT-5.4' },
-  { value: 'gpt-5.2', label: 'GPT-5.2' },
-  { value: 'gpt-5.1', label: 'GPT-5.1' },
-  { value: 'gpt-4.1', label: 'GPT-4.1' },
-  { value: 'gpt-4o', label: 'GPT-4o' },
-  { value: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro' },
+  { value: 'gpt-6-astra', label: 'GPT-6 ASTRA' },
+  { value: 'gpt-6-sol', label: 'GPT-6 SOL' },
+  { value: 'gpt-5.4', label: 'GPT-5.4（Lumina 路由）' },
 ]
 
-const uiViews = [
-  { key: 'hero', label: '主视图' },
-  { key: 'front', label: '正面' },
-  { key: 'back', label: '背面' },
-] satisfies Array<{ key: ModelView; label: string }>
-
 const manualScores = [0, 0.2, 0.4, 0.6, 0.8, 1]
-const filterThreshold = 0.7
 const modelsPerPage = 12
 
 const issueOptions = [
@@ -162,13 +192,6 @@ const materialLevelLabels = {
   missing_or_damaged: '贴图缺失或损坏',
 } as const
 
-const materialLevelGuidance = {
-  rich_effective: '材质有效支持结构、语义和展示可读性',
-  stylized_effective: '配色或细节简洁，但语义分区清楚，可正常参与通过判断',
-  stylized_limited: '设计意图成立，但关键结构或语义的材质支持仍不足',
-  weak_monochrome: '问题在于信息量和可读性不足，而不是颜色数量少',
-  missing_or_damaged: '无贴图时最多进入人工审核；可见贴图损坏或关键特征缺失时拒绝',
-} as const
 
 function displayedMaterialLevel(evaluation: GalleryEvaluation) {
   return isEffectivelyStylizedMaterial(evaluation.materialEvidence) ? 'stylized_effective' : evaluation.materialEvidence.level
@@ -222,12 +245,6 @@ function displayAiText(text: string) {
 
 const issueLabelMap = Object.fromEntries(issueOptions.map((item) => [item.value, item.label]))
 
-const demoRows: RatingRow[] = [
-  { id: 'R-001', prompt: 'Futuristic Weapon Grip', visual: 'hard-surface', modelUrl: '/models/weapon-grip.glb' },
-  { id: 'R-002', prompt: 'Pastel Stethoscope', visual: 'organic', modelUrl: '/models/stethoscope.glb' },
-  { id: 'R-003', prompt: 'Rugged Leather Backpack', visual: 'prop', modelUrl: '/models/backpack.glb' },
-  { id: 'R-004', prompt: 'Stylized Hair', visual: 'character', modelUrl: '/models/stylized-hair.glb' },
-]
 
 function clampScore(value: number) {
   return Math.max(0, Math.min(1, value))
@@ -255,8 +272,8 @@ function inspectionFor(row: RatingRow): ModelInspection {
         materialCount: index === 0 ? row.materialCount ?? 0 : 0,
       })) : [],
       textures: row.textureCount ?? 0,
-      bones: 0,
-      animations: 0,
+      bones: row.rig?.boneCount ?? 0,
+      animations: row.rig?.animationCount ?? 0,
     })
 }
 
@@ -267,17 +284,6 @@ function localEvaluationFor(row: RatingRow) {
     fileName: row.fileName,
     inspection: inspectionFor(row),
   })
-}
-
-function ScoreRing({ label, value, tone = 'blue' }: { label: string; value: number; tone?: 'blue' | 'green' | 'red' }) {
-  return (
-    <div className={`score-ring ${tone}`} style={{ '--score': `${clampScore(value) * 360}deg` } as CSSProperties}>
-      <div>
-        <b>{clampScore(value).toFixed(2)}</b>
-        <span>{label}</span>
-      </div>
-    </div>
-  )
 }
 
 function DimensionBars({ evaluation }: { evaluation: GalleryEvaluation }) {
@@ -336,43 +342,58 @@ function ManualControls({
   )
 }
 
-function AiEvaluationPanel({ state, textureCount = 0 }: { state?: AiJudgeState; textureCount?: number }) {
+function AiEvaluationPanel({ state, decision, textureCount = 0, onSelectEvidence, selectedEvidence }: { state?: AiJudgeState; decision: PostScreeningDecision; textureCount?: number; onSelectEvidence?: SelectModelEvidence; selectedEvidence?: ModelEvidenceView | null }) {
   if (!state?.evaluation) return null
   const evaluation = state.evaluation
-  const metricEntries = Object.entries(evaluation.metrics ?? {}).filter(([, value]) => typeof value === 'number')
   const hasDerivedIntentionalFloating = evaluation.issues.some((issue) => issue.category === 'component_floating' && getFloatingDisposition(issue) === 'intentional')
 
   return (
     <section className="ai-panel">
       <header>
         <div>
-          <span>AI 原始测评</span>
+          <span>{evaluation.localReview ? 'AI 测评（含局部核查）' : 'AI 原始测评'}</span>
           <h3>{state.model ?? 'AI 评测模型'}</h3>
         </div>
-        <div className={`gate-pill ${evaluation.gate === 'GALLERY_REJECT' ? 'reject' : ''}`}>
-          {decisionLabels[evaluation.eligibilityDecision]} · {evaluation.retentionProbability.toFixed(2)}
+        <div className={`gate-pill ${decision.toLowerCase()}`}>
+          原始分类：{decisionLabels[evaluation.eligibilityDecision]} · 原始分 {evaluation.retentionProbability.toFixed(2)}
         </div>
       </header>
+      <p className="classification-source-note">原始 AI 记录；当前分类为{decisionLabels[decision]}。</p>
       <div className="ai-summary-grid">
         <div><span>保留概率</span><b>{evaluation.retentionProbability.toFixed(2)}</b></div>
         <div><span>视觉质量</span><b>{evaluation.visualScore.toFixed(2)}</b></div>
         <div><span>展示库吸引力</span><b>{evaluation.appealScore.toFixed(2)}</b></div>
         <div><span>判断置信度</span><b>{evaluation.decisionConfidence.toFixed(2)}</b></div>
-        <div><span>GLB 真实贴图资源</span><b>{textureCount > 0 ? `${textureCount} 张` : '无'}</b></div>
+        <div><span>模型贴图资源</span><b>{textureCount > 0 ? `${textureCount} 张` : '无'}</b></div>
         <div><span>AI 视觉材质表现</span><b>{materialLevelLabels[displayedMaterialLevel(evaluation)]}</b></div>
         <div><span>动画兼容性</span><b>{animationLabels[evaluation.animationCompatibility]}</b></div>
+      </div>
+      <div className="ai-copy">
+        <b>设计参考与判定依据</b>
+        {![galleryRulesVersion, focusedRulesVersion, efficientRulesVersion, assessmentPolicyVersion, '2026-10-21-material-appeal-policy-v4.1', '2026-10-21-observed-policy-v4', '2026-10-19-evidence-policy-v2'].includes(evaluation.rulesVersion ?? '') ? (
+          <p>这是历史版本的测评，未按当前“材质自适应渲染 + 关键区域定位 + 高清局部复核”流程重新运行。历史截图和评分保持原样，点击“再次进行 AI 测评”后更新。</p>
+        ) : (
+          <>
+            <p>{evaluation.referenceImage?.reason}</p>
+            <p>{evaluation.referenceAssessment?.designIntent}</p>
+            {evaluation.referenceAssessment?.preservedDesigns.length ? <p>已保留的设计（不作为缺陷）：{evaluation.referenceAssessment.preservedDesigns.join('；')}</p> : null}
+            {evaluation.referenceAssessment?.unresolvedQuestions.length ? <p>仍需确认：{evaluation.referenceAssessment.unresolvedQuestions.join('；')}</p> : null}
+
+          </>
+        )}
       </div>
       <div className="material-evidence">
         <header>
           <div><span>材质证据</span><b>{materialLevelLabels[displayedMaterialLevel(evaluation)]}</b></div>
           <p>{displayAiText(evaluation.materialEvidence.rationale)}</p>
         </header>
+        {evaluation.autonomousReview ? <small>具体材质问题依据局部观察与证据图判断；本轮不额外估算材质辅助指标。</small> : <><small>以下为辅助证据，不作为新增评分；表面信息或纹理贡献少，不等于模型质量差。</small>
         <div>
           <span>语义区分 <b>{evaluation.materialEvidence.semanticSeparation.toFixed(2)}</b></span>
           <span>表面信息 <b>{evaluation.materialEvidence.surfaceInformation.toFixed(2)}</b></span>
           <span>风格意图 <b>{evaluation.materialEvidence.styleIntent.toFixed(2)}</b></span>
           <span>纹理贡献 <b>{evaluation.materialEvidence.textureContribution.toFixed(2)}</b></span>
-        </div>
+        </div></>}
       </div>
       {evaluation.textureEffectiveness ? (
         <div className="material-evidence">
@@ -408,7 +429,7 @@ function AiEvaluationPanel({ state, textureCount = 0 }: { state?: AiJudgeState; 
         </div>
       ) : null}
       <div className="ai-copy">
-        <b>AI 问题判断</b>
+        <b>原始 AI 问题判断（不是当前分类）</b>
         <p>{issueText(evaluation.issueTags, evaluation.issueSummary)}</p>
       </div>
       {evaluation.issues.length ? (
@@ -418,9 +439,10 @@ function AiEvaluationPanel({ state, textureCount = 0 }: { state?: AiJudgeState; 
               <header>
                 <b>{issueCategoryLabels[issue.category] ?? issue.category}</b>
                 <span>{issue.region}</span>
+                {issue.primaryDimension ? <span>主要维度：{({ contour: '轮廓', shape: '形体', surface: '表面', material: '材质', multiview: '完整度' })[issue.primaryDimension]}</span> : null}
                 {issue.semanticDamage ? <strong>语义损伤</strong> : null}
               </header>
-              <div>
+              {evaluation.autonomousReview ? <div><span>成品影响 <b>{issue.severity >= .75 ? '严重' : issue.severity >= .45 ? '中等' : '轻微'}</b></span></div> : <div>
                 <span>严重度 <b>{issue.severity.toFixed(2)}</b></span>
                 <span>影响面积 <b>{issue.affectedArea.toFixed(2)}</b></span>
                 <span>可读性损失 <b>{issue.readabilityLoss.toFixed(2)}</b></span>
@@ -428,7 +450,7 @@ function AiEvaluationPanel({ state, textureCount = 0 }: { state?: AiJudgeState; 
                 <span>设计意图歧义 <b>{issue.designIntentAmbiguity.toFixed(2)}</b></span>
                 {issue.category === 'component_floating' ? <span>悬浮性质 <b>{displayedFloatingIntent(issue)}</b></span> : null}
                 {issue.category === 'component_floating' ? <span>连接预期 <b>{displayedConnectionExpectation(issue)}</b></span> : null}
-              </div>
+              </div>}
               <p>{displayAiText(issue.rationale)}</p>
             </article>
           ))}
@@ -442,118 +464,146 @@ function AiEvaluationPanel({ state, textureCount = 0 }: { state?: AiJudgeState; 
           </ul>
         </div>
       ) : null}
-      <details className="raw-block">
-        <summary>查看 AI 原始测评数据</summary>
-        {metricEntries.length ? (
-          <div className="metric-list">
-            <small>以下指标是 AI 根据截图进行的视觉估算，不是程序直接测量的几何或像素数据。</small>
-            {metricEntries.map(([key, value]) => <span key={key}>{key}: {(value as number).toFixed(2)}</span>)}
-          </div>
-        ) : null}
-        <pre>{JSON.stringify(evaluation, null, 2)}</pre>
-      </details>
+      {evaluation.supplementalEvidence?.length ? <div className="evidence-issues">
+        <h4>补充核查图（手动指定区域，不参与自动评分）</h4>
+        {evaluation.supplementalEvidence.map((evidence, index) => <article key={`${index}-${evidence.region}`}>
+          <b>{evidence.region}</b><p>{evidence.rationale}</p>
+          <IssueEvidencePanel issue={evidence} index={index} onSelectEvidence={onSelectEvidence} selectedEvidence={selectedEvidence} />
+        </article>)}
+      </div> : null}
+
     </section>
   )
 }
 
-function ModelCard({
-  row,
-  rejected,
-  postScreeningDecision,
-  evaluation,
-  aiState,
-  manualScore,
-  flag,
-  calibrationCount,
-  onRunAi,
-  onScore,
-  onFlag,
-}: {
+function ModelCard({ row, postScreeningDecision, classification, evaluation, aiState, aiAvailable, manualScore, flag, onRunAi, onScore, onFlag, focused, onToggleFocus, onPrevious, onNext, hasPrevious, hasNext }: {
   row: RatingRow
-  rejected: boolean
   postScreeningDecision: PostScreeningDecision
+  classification?: AsIsClassification | null
   evaluation: GalleryEvaluation
   aiState?: AiJudgeState
+  aiAvailable: boolean
   manualScore?: number
   flag: string
-  calibrationCount: number
   onRunAi: (row: RatingRow) => void
   onScore: (row: RatingRow, value: number) => void
   onFlag: (row: RatingRow, value: string) => void
+  focused: boolean
+  onToggleFocus: () => void
+  onPrevious: () => void
+  onNext: () => void
+  hasPrevious: boolean
+  hasNext: boolean
 }) {
-  const inspection = inspectionFor(row)
-  const evidencePackage = createGalleryEvidencePackage({ modelId: row.id, prompt: row.prompt, modelUrl: row.modelUrl })
+  const renderUrl = calibratedModelUrl(row.modelUrl, row.frontYaw ?? 0)
   const hasAiEvaluation = Boolean(aiState?.evaluation)
-  const displayScore = manualScore ?? evaluation.retentionProbability
-  const weakest = [...evaluation.dimensions].sort((left, right) => left.value - right.value)[0]
-  const tone = rejected || postScreeningDecision === 'REJECT' ? 'red' : evaluation.retentionProbability >= 0.85 ? 'green' : 'blue'
-  const aiLabel = aiState?.status === 'loading' ? 'AI 测评中' : aiState?.evaluation ? '再次进行 AI 测评' : '开始 AI 测评'
-
-  return (
-    <article className={`model-card ${rejected ? 'is-rejected' : ''}`}>
-      <header className="model-head">
-        <div>
-          <span>{row.id} · {visualLabels[row.visual]}</span>
-          <h2>{row.prompt}</h2>
-          <p>{row.fileName ?? row.modelUrl}</p>
-        </div>
-        <div className="head-actions">
-          <div className={`gate-pill ${hasAiEvaluation && postScreeningDecision === 'REJECT' ? 'reject' : ''}`}>
-            {hasAiEvaluation ? decisionLabels[postScreeningDecision] : '未测评'}
-          </div>
-          <button type="button" disabled={aiState?.status === 'loading'} onClick={() => onRunAi(row)}>
-            {aiLabel}
-          </button>
-        </div>
-      </header>
-
-      <div className={`model-body ${hasAiEvaluation ? '' : 'asset-only'}`}>
-        <section className="preview-column">
-          <ModelPreview url={row.modelUrl} label={row.prompt} />
-        </section>
-        <section className="snapshot-grid">
-          {uiViews.map((view) => (
-            <ModelSnapshot url={row.modelUrl} view={view.key} label={`${row.prompt} ${view.label}`} key={view.key} />
-          ))}
-        </section>
-        {hasAiEvaluation ? <section className="score-column">
-          <div className="score-top">
-            <ScoreRing label={manualScore === undefined ? hasAiEvaluation ? '保留概率' : '本地评估' : '人工评分'} value={displayScore} tone={tone} />
-            <ScoreRing label="展示吸引力" value={evaluation.appealScore} tone={evaluation.appealScore >= 0.85 ? 'green' : 'blue'} />
-          </div>
-          <DimensionBars evaluation={evaluation} />
-          <ManualControls row={row} value={manualScore} flag={flag} onScore={onScore} onFlag={onFlag} />
-        </section> : null}
+  const running = aiState?.status === 'loading'
+  const issueCount = hasAiEvaluation ? visibleDefectEvidence(evaluation).length + pendingDefectEvidence(evaluation).length : 0
+  const [detailsOpen,setDetailsOpen] = useState(true)
+  const [detailTab,setDetailTab] = useState<DetailTab>(hasAiEvaluation ? issueCount ? 'evidence' : 'scores' : 'model')
+  const showDetails = (tab:DetailTab) => {
+    setDetailTab(tab)
+    setDetailsOpen(true)
+    if(focused)onToggleFocus()
+  }
+  const [evidenceSelection, setEvidenceSelection] = useState<{ view: ModelEvidenceView; evaluation: GalleryEvaluation; url: string } | null>(null)
+  const selectedEvidence = evidenceSelection?.evaluation === aiState?.evaluation && evidenceSelection?.url === renderUrl ? evidenceSelection.view : null
+  const selectEvidence:SelectModelEvidence=view=>{
+    if(!aiState?.evaluation)return
+    setEvidenceSelection({view,evaluation:aiState.evaluation,url:renderUrl})
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1270px)').matches) setDetailsOpen(false)
+  }
+  // A fresh local source diagnostic (including read failure) wins over an older saved audit.
+  const currentSkinAudit = row.skinWeightAudit ?? evaluation.skinWeightAudit
+  const visualReasons = classification?.reasons ?? (hasAiEvaluation ? [postScreeningReason(evaluation,postScreeningDecision,`${row.prompt} ${row.fileName??''}`,(row.textureCount??0)>0,row.materialResources,currentSkinAudit)] : [])
+  const skinReason = classification ? skinDowngradeReason(classification.decision, currentSkinAudit) : ''
+  const reasons = skinReason ? [skinReason, ...visualReasons] : visualReasons
+  const primaryReason = skinReason || conciseDecisionReason(classification,reasons[0] ?? '')
+  const resource=classification?.materialResources ?? row.materialResources
+  return <article className={`model-workspace ${focused?'is-focused':''}`} data-model-id={row.id} data-classification={hasAiEvaluation ? postScreeningDecision : 'UNTESTED'}>
+    <header className="workspace-model-header">
+      <div className="workspace-model-identity"><div className="workspace-model-kicker"><span>{row.id}</span><span>{visualLabels[row.visual]}</span><span className={`gate-pill ${hasAiEvaluation?postScreeningDecision.toLowerCase():'untested'}`}>{running&&hasAiEvaluation?'上次结果：':''}{hasAiEvaluation?decisionLabels[postScreeningDecision]:'未测评'}</span></div>
+        <h2 title={row.prompt}>{readableModelName(row.prompt)}</h2>
+        <span className="last-evaluated">{hasAiEvaluation?`最近测评 ${formatEvaluationTime(aiState?.evaluatedAt)}`:'尚未进行 AI 测评'}</span>
       </div>
-
-      {hasAiEvaluation ? <section className="model-meta">
-        <div><span>网格</span><b>{inspection.meshCount}</b><small>{inspection.geometrySummary}</small></div>
-        <div><span>贴图资源</span><b>{row.textureCount ?? 0} 张图片</b><small>{row.materialCount ?? 0} 个材质 · UV {row.uvMeshCount ?? 0}/{row.meshCount ?? 0}</small></div>
-        <div><span>AI 材质判断</span><b>{materialLevelLabels[displayedMaterialLevel(evaluation)]}</b><small>{materialLevelGuidance[displayedMaterialLevel(evaluation)]}</small></div>
-        <div><span>最低评分项</span><b>{dimensionLabels[weakest.key] ?? weakest.label} {weakest.value.toFixed(2)}</b><small>保留参考线 {filterThreshold.toFixed(2)}</small></div>
-        <div><span>证据</span><b>{evidencePackage.views.length} 个视角</b><small>界面显示 3 个，AI 接收全部视角</small></div>
-        <div><span>文件</span><b>{formatBytes(row.fileSize)}</b><small>{row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('zh-CN') : '本地模型'}</small></div>
-        <div><span>校准</span><b>{calibrationCount}</b><small>已记录人工评分</small></div>
-      </section> : null}
-
-      {hasAiEvaluation ? <section className="issue-strip">
-        <span>当前判定</span>
-        <b>{postScreeningReason(evaluation, postScreeningDecision, `${row.prompt} ${row.fileName ?? ''}`, (row.textureCount ?? 0) > 0)}</b>
-      </section> : null}
-
-      {aiState?.status === 'error' ? <div className="error-strip">{aiState.error}</div> : null}
-      <AiEvaluationPanel state={aiState} textureCount={row.textureCount} />
-    </article>
-  )
+      <div className="workspace-result-actions">
+        {hasAiEvaluation?<div className="appeal-metric"><span>{running?'上次展示吸引力':'展示吸引力'}</span><strong>{evaluation.appealScore}</strong></div>:null}
+        <div className="workspace-model-navigation"><button type="button" aria-label="上一个模型" disabled={!hasPrevious} onClick={onPrevious}>←</button><button type="button" aria-label="下一个模型" disabled={!hasNext} onClick={onNext}>→</button></div>
+        <button className="primary" type="button" disabled={!aiAvailable||running} onClick={()=>onRunAi(row)}>{running?'测评中…':hasAiEvaluation?'重新测评':'开始测评'}</button>
+      </div>
+    </header>
+    {running?<div className="workspace-running" role="status"><span className="activity-dot" />{aiState.progress||'测评中'}{hasAiEvaluation?<small>下方保留上次结果</small>:null}</div>:null}
+    {aiState?.status==='error'?<div className="workspace-error" role="alert"><b>本轮测评失败{hasAiEvaluation?'，已保留上次结果':''}</b><p>{aiState.error?.split('\n')[0]?.slice(0,180)||'请稍后重试。'}</p><details><summary>错误详情</summary><pre>{aiState.error}</pre></details></div>:null}
+    {hasAiEvaluation?<div className={`workspace-verdict verdict-${postScreeningDecision.toLowerCase()}`}><b>{running?'上次判定':'判定原因'}</b><p>{primaryReason}</p><button type="button" className="verdict-details-link" onClick={()=>showDetails('scores')}>查看判定与评分</button></div>:null}
+    <ModelWorkspaceDetails activeTab={detailTab} onSelect={showDetails} open={detailsOpen} onToggle={()=>setDetailsOpen(value=>!value)} focused={focused}
+      viewer={<section className="selected-model-viewer" aria-label="主3D工作区">
+        <ModelPreview url={renderUrl} label={row.prompt} evidence={selectedEvidence} onClearEvidence={()=>setEvidenceSelection(null)} focused={focused} onToggleFocus={onToggleFocus}/>
+      </section>}
+      tabs={[
+        {key:'evidence',label:'问题证据',count:issueCount,content:hasAiEvaluation
+          ? <LocalEvidenceGallery evaluation={evaluation} classification={classification} onSelectEvidence={selectEvidence} selectedEvidence={selectedEvidence}/>
+          : <p className="inspector-empty">尚未测评，完成后可在这里查看问题证据。</p>},
+        {key:'scores',label:'评分详情',content:hasAiEvaluation ? <div className="inspector-content">
+          <div className="inspector-score-summary"><span>展示吸引力</span><strong>{evaluation.appealScore}</strong><span className={`gate-pill ${postScreeningDecision.toLowerCase()}`}>{decisionLabels[postScreeningDecision]}</span></div>
+          <div className="secondary-scores"><div><span>保留概率</span><b>{evaluation.retentionProbability}</b></div><div><span>视觉质量</span><b>{evaluation.visualScore}</b></div><div><span>判断置信度</span><b>{evaluation.decisionConfidence}</b></div></div>
+          <h3>各项评分</h3><DimensionBars evaluation={evaluation}/>
+          <section className="inspector-reasons"><h3>判定依据</h3><ul>{reasons.map((reason,index)=><li key={index}>{reason}</li>)}</ul></section>
+          {classification?<ClassificationDetails classification={classification}/>:null}
+        </div> : <p className="inspector-empty">尚未测评，评分会在测评完成后显示。</p>},
+        {key:'model',label:'模型信息',content:<div className="inspector-content">
+          <dl className="workspace-model-facts"><div><dt>文件</dt><dd>{row.fileName??row.modelUrl}</dd></div><div><dt>三角面</dt><dd>{row.triangleCount?.toLocaleString()??classification?.triangleCount?.toLocaleString()??'未记录'}</dd></div><div><dt>网格</dt><dd>{row.meshCount??'未记录'}</dd></div>{resource?<><div><dt>颜色贴图 / 辅助贴图</dt><dd>{resource.colorTextureCount} / {resource.auxiliaryTextureCount}</dd></div><div><dt>显式纯色 / 顶点色表面</dt><dd>{resource.explicitColorSurfaces} / {resource.vertexColorSurfaces}</dd></div></>:<div><dt>纹理资源</dt><dd>{row.textureCount??'未记录'}</dd></div>}<div><dt>文件大小</dt><dd>{formatBytes(row.fileSize)}</dd></div></dl>{classification?.material?<p>{classification.material.reason}</p>:null}
+          <SkinWeightDetails rig={row.rig ?? evaluation.rig} audit={currentSkinAudit}/>
+          <WorkspaceDisclosure title="输入参考图"><ViewCalibrationPanel row={row}/></WorkspaceDisclosure>
+        </div>},
+        {key:'more',label:'更多信息',content:<div className="inspector-content">
+          {hasAiEvaluation?<>
+            <WorkspaceDisclosure title="人工评分与标记"><ManualControls row={row} value={manualScore} flag={flag} onScore={onScore} onFlag={onFlag}/></WorkspaceDisclosure>
+            <WorkspaceDisclosure title="原始 AI 报告"><AiEvaluationPanel state={aiState} decision={postScreeningDecision} textureCount={row.textureCount} onSelectEvidence={selectEvidence} selectedEvidence={selectedEvidence}/></WorkspaceDisclosure>
+            <WorkspaceDisclosure title="观察与机位记录"><ObservationDetails evaluation={evaluation}/></WorkspaceDisclosure>
+            <WorkspaceDisclosure title="原始数据 JSON"><RawEvaluationReport evaluation={evaluation}/></WorkspaceDisclosure>
+          </>:<p className="inspector-empty">完成测评后，可在这里查看完整报告和添加人工标记。</p>}
+        </div>},
+      ]}/>
+  </article>
 }
 
 function App() {
   const initialCases = useMemo(() => loadCalibrationCases(), [])
   const [rows, setRows] = useState<RatingRow[]>([])
+  const [resultsReady,setResultsReady] = useState(false)
   const [manifestState, setManifestState] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [queue, setQueue] = useState<QueueKey>('untested')
+  const [aiAgentReady, setAiAgentReady] = useState(Boolean(import.meta.env.DEV))
+  const [agentUpgradeRequired, setAgentUpgradeRequired] = useState(false)
+  const initialNavigation = useMemo(readWorkspaceNavigation, [])
+  const [queue, setQueue] = useState<QueueKey>(initialNavigation.queue)
+  const [selectedFile,setSelectedFile] = useState(initialNavigation.file)
+  const [modelQuery,setModelQuery] = useState('')
+  const [listCollapsed,setListCollapsed] = useState(false)
+  const [focused,setFocused] = useState(false)
+  const [importOpen,setImportOpen] = useState(false)
+  const [supportOpen,setSupportOpen] = useState(false)
+  const [storageOpen,setStorageOpen] = useState(false)
+  const [storageChanging,setStorageChanging] = useState(false)
+  const storageChangingRef = useRef(false)
+  const returnFromStorageRef = useRef(false)
+  const updateStorageChanging = (changing:boolean) => { storageChangingRef.current=changing; setStorageChanging(changing) }
+  const closeStorage = () => { setStorageOpen(false); if(returnFromStorageRef.current){returnFromStorageRef.current=false;setImportOpen(true)} }
+
+  const returnToImportRef = useRef(false)
+  const changeSupportOpen = (open: boolean) => {
+    setSupportOpen(open)
+    if (!open && returnToImportRef.current) {
+      returnToImportRef.current = false
+      setImportOpen(true)
+    }
+  }
+
+  const [confirmation,setConfirmation] = useState<'clear'|'rerun'|null>(null)
+  const [operationError,setOperationError] = useState('')
+  const initialSelectionRestored=useRef(false)
   const [queuePage, setQueuePage] = useState(1)
-  const [aiJudgeModel, setAiJudgeModel] = useState('gpt-5.6')
+  const [aiJudgeModel, setAiJudgeModel] = useState('gpt-6-astra')
+  const reviewStrategy = 'efficient' as const
   const [calibrationCases, setCalibrationCases] = useState(initialCases)
   const [manualScores, setManualScores] = useState<Record<string, number>>(() => (
     Object.fromEntries(initialCases.filter((item) => typeof item.manualScore === 'number').map((item) => [item.modelId, item.manualScore ?? 0]))
@@ -563,41 +613,89 @@ function App() {
   ))
   const [aiJudges, setAiJudges] = useState<Record<string, AiJudgeState>>({})
   const aiJudgesRef = useRef<Record<string, AiJudgeState>>({})
-  const [batchJudge, setBatchJudge] = useState<BatchJudgeState>({ running: false, total: 0, completed: 0, failed: 0 })
+  const manifestIdsRef = useRef(new Map<string | undefined, string>())
+  const storeRevisionRef = useRef('')
+  const refreshPendingRef = useRef(false)
+  const [batchJudge, setBatchJudge] = useState<BatchJudgeState>({ kind: 'pending', running: false, total: 0, completed: 0, failed: 0 })
+  const batchRunningRef = useRef(false)
   const [tripoProjects, setTripoProjects] = useState<TripoProject[]>([])
   const [tripoTotal, setTripoTotal] = useState(0)
   const [tripoOffset, setTripoOffset] = useState(0)
   const [tripoState, setTripoState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [tripoMessage, setTripoMessage] = useState('')
+  const [tripoInputWarnings, setTripoInputWarnings] = useState<string[]>([])
   const [importingProjectId, setImportingProjectId] = useState('')
   const [tripoProjectIds, setTripoProjectIds] = useState('')
+  const parsedTripoProjects = useMemo(() => parseTripoProjectInputs(tripoProjectIds), [tripoProjectIds])
+  const tripoImportRunningRef = useRef(false)
   const [tripoBatchImport, setTripoBatchImport] = useState<TripoBatchImportState>({ running: false, total: 0, completed: 0, imported: 0, existing: 0, failures: [] })
 
+
   const refreshManifest = () => {
+    if (batchRunningRef.current || refreshPendingRef.current || Object.values(aiJudgesRef.current).some(state => state.status === 'loading')) return Promise.resolve()
+    refreshPendingRef.current = true
     setManifestState('loading')
-    return fetch('/models/manifest.json', { cache: 'no-store' })
-      .then((response) => {
+    setResultsReady(false)
+    return Promise.all([
+      agentFetch('/models/manifest.json', { cache: 'no-store', signal: AbortSignal.timeout(15000) }),
+      import.meta.env.DEV ? Promise.resolve(null) : readAgentHealth(),
+    ]).then(([response, health]) => {
+        const compatible = health === null || hasOwnEvaluationProxy(health)
+        setAiAgentReady(compatible)
+        setAgentUpgradeRequired(!compatible)
         if (!response.ok) throw new Error('manifest unavailable')
         return response.json() as Promise<RatingRow[]>
-      })
-      .then((manifestRows) => {
+      }).then((manifestRows) => manifestRows.map((row) => ({ ...row, modelUrl: agentUrl(row.modelUrl), inputImageUrls: row.inputImageUrls?.map((url) => agentUrl(url)), inputImages: row.inputImages?.map((image) => ({ ...image, url: agentUrl(image.url) })) })))
+      .then(async (manifestRows) => {
+        for (const row of manifestRows) {
+          if (row.meshCount !== undefined && !row.requiresRigInspection) {
+            // Explicitly static current GLB data invalidates a saved audit from an older rigged file.
+            if (row.requiresRigInspection === false) {
+              row.skinWeightAudit = summarizeSkinWeights('gltf_accessor', [])
+              row.rig = { boneCount: 0, boundJointCount: 0, skinnedMeshCount: 0, animationCount: 0, clips: [] }
+            }
+            continue
+          }
+          try { Object.assign(row, await inspectModelResources(row.modelUrl)) }
+          catch {
+            // Failure to inspect the current file is not evidence of bad skin and must not revive an old verdict.
+            row.skinWeightAudit = summarizeSkinWeights('unknown', [], '当前模型文件读取失败，无法检查源蒙皮数据；不沿用旧蒙皮结论。')
+          }
+        }
+        const previousIdsByFile = manifestIdsRef.current
+        manifestIdsRef.current = new Map(manifestRows.map((row) => [row.fileName, row.id]))
         setRows(manifestRows)
         setManifestState('ready')
-        return fetch('/api/evaluations', { cache: 'no-store' })
+        return agentFetch('/api/evaluations', { cache: 'no-store' })
           .then((response) => response.ok ? response.json() : null)
-          .then((payload: null | { evaluations?: Record<string, StoredEvaluation> }) => {
-            if (!payload?.evaluations) return
+          .then((payload: null | { revision?: string; evaluations?: Record<string, StoredEvaluation> }) => {
+            if (!payload?.evaluations) { setResultsReady(true); return }
+            storeRevisionRef.current = payload.revision ?? ''
             const restored = Object.fromEntries(manifestRows.flatMap((row) => {
               const record = row.fileName ? payload.evaluations?.[row.fileName] : undefined
-              return record ? [[row.id, { status: 'ready', evaluation: record.evaluation, model: record.judgeModel } satisfies AiJudgeState]] : []
+              return record ? [[row.id, { status: 'ready', evaluation: record.evaluation, model: record.judgeModel, evaluatedAt: record.evaluatedAt } satisfies AiJudgeState]] : []
             }))
-            setAiJudges((current) => ({ ...restored, ...current }))
+            setAiJudges((current) => {
+              const retained = Object.fromEntries(manifestRows.flatMap((row) => {
+                const previousId = previousIdsByFile.get(row.fileName)
+                const previous = previousId ? current[previousId] : undefined
+                return previous?.status === 'loading' ? [[row.id, previous]] : []
+              }))
+              return { ...restored, ...retained }
+            })
+            setResultsReady(true)
           })
       })
       .catch((error) => {
+        setRows([])
+        setResultsReady(true)
+        setAiAgentReady(false)
+        setAgentUpgradeRequired(false)
+        setAiJudges({})
         setManifestState('error')
         throw error
       })
+      .finally(() => { refreshPendingRef.current = false })
   }
 
   useEffect(() => {
@@ -609,13 +707,36 @@ function App() {
   }, [aiJudges])
 
   useEffect(() => {
-    refreshManifest().catch(() => setRows(demoRows))
+    refreshManifest().catch(() => { setRows([]); setManifestState('error') })
+  }, [])
+
+  useEffect(() => {
+    let checking = false
+    const synchronize = async () => {
+      if (checking || document.visibilityState !== 'visible' || batchRunningRef.current || refreshPendingRef.current || Object.values(aiJudgesRef.current).some(state => state.status === 'loading')) return
+      checking = true
+      try {
+        if (!import.meta.env.DEV) {
+          const compatible = hasOwnEvaluationProxy(await readAgentHealth())
+          setAiAgentReady(compatible)
+          setAgentUpgradeRequired(!compatible)
+        }
+        const response = await agentFetch('/api/evaluations?revision=1', { cache: 'no-store', signal: AbortSignal.timeout(6000) })
+        if (!response.ok) return
+        const payload = await response.json() as { revision?: string }
+        if (payload.revision && payload.revision !== storeRevisionRef.current) await refreshManifest()
+      } catch { setRows([]); setAiAgentReady(false); setAgentUpgradeRequired(false); setManifestState('error') } finally { checking = false }
+    }
+    const timer = window.setInterval(() => void synchronize(), 15000)
+    window.addEventListener('focus', synchronize)
+    document.addEventListener('visibilitychange', synchronize)
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', synchronize); document.removeEventListener('visibilitychange', synchronize) }
   }, [])
 
   const loadTripoProjects = (offset = tripoOffset) => {
     setTripoState('loading')
     setTripoMessage('')
-    fetch(`/api/tripo/projects?offset=${offset}&size=12&type=all`, { cache: 'no-store' })
+    agentFetch(`/api/tripo/projects?offset=${offset}&size=12&type=all`, { cache: 'no-store' })
       .then(async (response) => {
         const result = await response.json() as TripoProjectsResponse
         if (!response.ok || !result.ok) throw new Error(result.error || 'Unable to load Tripo projects')
@@ -633,10 +754,15 @@ function App() {
       })
   }
 
-  const importTripoProject = (project: TripoProject) => {
+  const importTripoProject = async (project: TripoProject) => {
+    if(storageChangingRef.current||tripoImportRunningRef.current||importingProjectId)return
+    let releaseStorage:(()=>void)|undefined
     setImportingProjectId(project.project_id)
     setTripoMessage('')
-    fetch('/api/tripo/import', {
+    setTripoInputWarnings([])
+    try {
+    releaseStorage = await holdModelStorage()
+    await agentFetch('/api/tripo/import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -652,89 +778,134 @@ function App() {
       })
       .then(async (result) => {
         await refreshManifest()
-        setTripoMessage(result.alreadyImported ? `${result.fileName} is already in the local pool.` : `Imported ${result.fileName}.`)
+        setTripoMessage(`${result.alreadyImported ? '模型已存在' : '模型已导入'}：${result.fileName}；输入图 ${result.inputImageCount || 0} 张。`)
+        if (result.inputImageStatus !== 'ready') setTripoInputWarnings([result.inputImageMessage || '输入图未获取，可重新导入重试。'])
       })
       .catch((error) => {
         setTripoMessage(error instanceof Error ? error.message : 'Unable to import Tripo model')
       })
-      .finally(() => setImportingProjectId(''))
+    } catch(error) { setTripoMessage(error instanceof Error?error.message:'导入准备失败。') }
+    finally { releaseStorage?.(); setImportingProjectId('') }
   }
 
   const importTripoProjectIds = async () => {
-    if (tripoBatchImport.running) return
-    const projectIds = [...new Set(tripoProjectIds.split(/[\s,;]+/).map((value) => value.trim()).filter(Boolean))]
+    if (tripoImportRunningRef.current || storageChangingRef.current) return
+    const { projectIds, invalid } = parseTripoProjectInputs(tripoProjectIds)
+    if (invalid.length) {
+      setTripoMessage(`有 ${invalid.length} 项无法识别，请按下方提示修正后再加载；本次未提交任何导入请求。`)
+      return
+    }
     if (!projectIds.length) {
-      setTripoMessage('请输入至少一个 Tripo Project ID。')
+      setTripoMessage('请输入至少一个 Tripo Project ID 或官网模型 URL。')
       return
     }
 
+    tripoImportRunningRef.current = true
     setTripoMessage('')
+    setTripoInputWarnings([])
     setTripoBatchImport({ running: true, total: projectIds.length, completed: 0, imported: 0, existing: 0, failures: [] })
     let imported = 0
     let existing = 0
+    let inputImageCount = 0
+    const imageWarnings: string[] = []
     const failures: Array<{ projectId: string; error: string }> = []
 
-    for (const [index, projectId] of projectIds.entries()) {
-      try {
-        const response = await fetch('/api/tripo/import', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ projectId, projectName: projectId }),
-        })
-        const result = await response.json() as TripoImportResponse
-        if (!response.ok || !result.ok) throw new Error(result.error || 'Unable to import Tripo model')
-        if (result.alreadyImported) existing += 1
-        else imported += 1
-      } catch (error) {
-        failures.push({ projectId, error: error instanceof Error ? error.message : 'Unable to import Tripo model' })
+    let releaseStorage:(()=>void)|undefined
+    try {
+      releaseStorage = await holdModelStorage()
+      for (const [index, projectId] of projectIds.entries()) {
+        try {
+          const response = await agentFetch('/api/tripo/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ projectId, projectName: projectId }),
+          })
+          const result = await response.json() as TripoImportResponse
+          if (!response.ok || !result.ok) throw new Error(result.error || 'Unable to import Tripo model')
+          if (result.alreadyImported) existing += 1
+          else imported += 1
+          inputImageCount += result.inputImageCount || 0
+          if (result.inputImageStatus !== 'ready') imageWarnings.push(`${projectId}：${result.inputImageMessage || '输入图未获取，可重新导入重试。'}`)
+        } catch (error) {
+          failures.push({ projectId, error: error instanceof Error ? error.message : 'Unable to import Tripo model' })
+        }
+        setTripoBatchImport({ running: true, total: projectIds.length, completed: index + 1, imported, existing, failures: [...failures] })
+        setTripoInputWarnings([...imageWarnings])
       }
-      setTripoBatchImport({ running: true, total: projectIds.length, completed: index + 1, imported, existing, failures: [...failures] })
-    }
 
-    if (imported || existing) await refreshManifest().catch(() => undefined)
-    setQueue('untested')
-    setTripoBatchImport({ running: false, total: projectIds.length, completed: projectIds.length, imported, existing, failures })
-    setTripoMessage(`批量导入完成：新增 ${imported}，已存在 ${existing}，失败 ${failures.length}。`)
-    if (!failures.length) setTripoProjectIds('')
+      if (imported || existing) await refreshManifest().catch(() => undefined)
+      setQueue('untested')
+      setSelectedFile('')
+      setModelQuery('')
+      setQueuePage(1)
+      setTripoBatchImport({ running: false, total: projectIds.length, completed: projectIds.length, imported, existing, failures })
+      setTripoMessage(`批量导入完成：新增 ${imported}，已存在 ${existing}，模型失败 ${failures.length}；输入图 ${inputImageCount} 张，未获取输入图 ${imageWarnings.length} 项。`)
+      if (!failures.length) setTripoProjectIds('')
+    } catch(error) {
+      setTripoMessage(error instanceof Error?error.message:'导入准备失败。')
+    } finally {
+      releaseStorage?.()
+      tripoImportRunningRef.current = false
+      setTripoBatchImport((current) => ({ ...current, running: false }))
+    }
   }
 
   const evaluations = useMemo(() => {
     return Object.fromEntries(rows.map((row) => [row.id, aiJudges[row.id]?.evaluation ?? localEvaluationFor(row)]))
   }, [aiJudges, rows])
 
+  const classifications = useMemo(() => Object.fromEntries(rows.map(row => [row.id, aiJudges[row.id]?.evaluation ? classifyAsIs(evaluations[row.id], row.materialResources) : null])), [aiJudges, evaluations, rows])
   const postScreeningDecisions = useMemo(() => {
-    return Object.fromEntries(rows.map((row) => [row.id, applyPostScreening(evaluations[row.id], `${row.prompt} ${row.fileName ?? ''}`, (row.textureCount ?? 0) > 0)])) as Record<string, PostScreeningDecision>
+    return Object.fromEntries(rows.map((row) => [row.id, applyPostScreening(evaluations[row.id], `${row.prompt} ${row.fileName ?? ''}`, (row.textureCount ?? 0) > 0, row.materialResources, row.skinWeightAudit)])) as Record<string, PostScreeningDecision>
   }, [evaluations, rows])
 
   const untestedRows = rows.filter((row) => !aiJudges[row.id]?.evaluation)
   const evaluatedRows = rows.filter((row) => Boolean(aiJudges[row.id]?.evaluation))
   const rejectedRows = evaluatedRows.filter((row) => postScreeningDecisions[row.id] === 'REJECT')
-  const reviewRows = evaluatedRows.filter((row) => postScreeningDecisions[row.id] === 'REVIEW')
+  const reviewRows = sortByAppealDescending(evaluatedRows.filter((row) => postScreeningDecisions[row.id] === 'REVIEW'), row => evaluations[row.id]?.appealScore)
   const passedRows = evaluatedRows.filter((row) => postScreeningDecisions[row.id] === 'PASS')
   const queueRows: Record<QueueKey, RatingRow[]> = { untested: untestedRows, rejected: rejectedRows, review: reviewRows, passed: passedRows }
-  const visibleRows = queueRows[queue]
-  const totalQueuePages = Math.max(1, Math.ceil(visibleRows.length / modelsPerPage))
-  const visiblePage = Math.min(queuePage, totalQueuePages)
-  const pagedRows = visibleRows.slice((visiblePage - 1) * modelsPerPage, visiblePage * modelsPerPage)
+  const defaultQueue: QueueKey = reviewRows.length ? 'review' : passedRows.length ? 'passed' : rejectedRows.length ? 'rejected' : 'untested'
+  const activeQueue: QueueKey = !(queue in queueRows) || (queue === 'untested' && !untestedRows.length) ? defaultQueue : queue
+  const visibleRows = queueRows[activeQueue].filter(row => matchesModelQuery(row, modelQuery))
+  const navigation = resolveWorkspaceSelection(visibleRows,selectedFile,queuePage,modelsPerPage)
+  const totalQueuePages = navigation.pages
+  const visiblePage = navigation.visiblePage
+  const pagedRows = navigation.pageRows
+  const selectedRow = navigation.selected
 
   useEffect(() => {
-    setQueuePage(1)
-  }, [queue])
+    if (manifestState !== 'ready' || !resultsReady || initialSelectionRestored.current) return
+    initialSelectionRestored.current=true
+    const restored=rows.find(row=>modelKey(row)===initialNavigation.file)
+    if(restored){setQueue(aiJudges[restored.id]?.evaluation ? queueForDecision(postScreeningDecisions[restored.id]) : 'untested');setSelectedFile(modelKey(restored))}
+  },[manifestState,resultsReady,aiJudges,rows,postScreeningDecisions,initialNavigation.file])
 
   useEffect(() => {
-    if (queuePage > totalQueuePages) setQueuePage(totalQueuePages)
-  }, [queuePage, totalQueuePages])
-
-  const changeQueue = (nextQueue: QueueKey) => {
-    cancelPendingPreviewRenders()
-    setQueue(nextQueue)
+    if(!resultsReady || (initialNavigation.file && !initialSelectionRestored.current))return
+    const prior=rows.find(row=>modelKey(row)===selectedFile)
+    const priorQueue=prior ? aiJudges[prior.id]?.evaluation?queueForDecision(postScreeningDecisions[prior.id]):'untested' : undefined
+    if(prior&&matchesModelQuery(prior,modelQuery)&&priorQueue!==activeQueue){setQueue(priorQueue!);return}
+    if(!selectedRow)return
+    if(selectedFile!==modelKey(selectedRow))setSelectedFile(modelKey(selectedRow))
+    rememberWorkspaceNavigation(modelKey(selectedRow),activeQueue)
+  },[selectedRow,selectedFile,activeQueue,initialNavigation.file,resultsReady,rows,modelQuery,aiJudges,postScreeningDecisions])
+  useEffect(() => { if(queuePage!==visiblePage)setQueuePage(visiblePage) },[queuePage,visiblePage])
+  useEffect(() => {
+    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'&&focused&&!document.querySelector('dialog[open]'))setFocused(false)}
+    document.addEventListener('keydown',escape);return()=>document.removeEventListener('keydown',escape)
+  },[focused])
+  const selectRow=(row:RatingRow)=>{cancelPendingPreviewRenders();setSelectedFile(modelKey(row));setQueuePage(Math.max(1,Math.floor(visibleRows.indexOf(row)/modelsPerPage)+1))}
+  const changeQueue=(nextQueue:QueueKey)=>{
+    cancelPendingPreviewRenders();setQueue(nextQueue);setQueuePage(1)
+    const next=queueRows[nextQueue].find(row=>matchesModelQuery(row,modelQuery));setSelectedFile(next?modelKey(next):'')
   }
-
-  const changeQueuePage = (nextPage: number, scrollToTop = false) => {
-    cancelPendingPreviewRenders()
-    setQueuePage(Math.max(1, Math.min(totalQueuePages, nextPage)))
-    if (scrollToTop) window.scrollTo({ top: 0, behavior: 'smooth' })
+  const changeQueuePage=(nextPage:number)=>{
+    const page=Math.max(1,Math.min(totalQueuePages,nextPage));setQueuePage(page)
+    const next=visibleRows[(page-1)*modelsPerPage];if(next)selectRow(next)
   }
+  const moveSelection=(offset:number)=>{const index=selectedRow?visibleRows.indexOf(selectedRow):-1;const next=visibleRows[index+offset];if(next)selectRow(next)}
+  const searchModels=(value:string)=>{setModelQuery(value);setQueuePage(1);const next=queueRows[activeQueue].find(row=>matchesModelQuery(row,value));setSelectedFile(next?modelKey(next):'')}
 
   const recordCalibration = (row: RatingRow, patch: { manualScore?: number; issueTag?: string }) => {
     const evaluation = aiJudges[row.id]?.evaluation ?? localEvaluationFor(row)
@@ -764,48 +935,71 @@ function App() {
     recordCalibration(row, { issueTag: value })
   }
 
-  const handleRunAi = async (row: RatingRow) => {
+  const updateAiJudge = (id: string, next: AiJudgeState) => {
+    aiJudgesRef.current = { ...aiJudgesRef.current, [id]: next }
+    setAiJudges((current) => ({ ...current, [id]: next }))
+  }
+
+  const handleRunAi = async (row: RatingRow, trigger: 'single' | 'batch_pending' | 'batch_rerun' = 'single') => {
+    if (!aiAgentReady || storageChangingRef.current) return false
     if (aiJudgesRef.current[row.id]?.status === 'loading') return false
     const previousState = aiJudgesRef.current[row.id]
     const forceRefresh = Boolean(previousState?.evaluation)
-    const loadingState: AiJudgeState = {
+    // The virtual adapter is replaced with a no-op in all production/installer builds.
+    const timing = import.meta.env.DEV ? startLocalTiming({
+      modelId:row.id, modelName:row.prompt, fileName:row.fileName ?? row.modelUrl,
+      assetRevision:`${row.updatedAt ?? 'unknown'}:${row.fileSize ?? 'unknown'}:yaw=${row.frontYaw ?? 0}`,
+      judgeModel:aiJudgeModel, reasoning:aiJudgeModel.startsWith('gpt-6') ? 'high' : 'API 默认',
+      rulesVersion:assessmentPolicyVersion, trigger, rerun:forceRefresh,
+    }) : undefined
+    updateAiJudge(row.id, {
       status: 'loading',
       evaluation: previousState?.evaluation,
       model: previousState?.model,
-    }
-    aiJudgesRef.current = { ...aiJudgesRef.current, [row.id]: loadingState }
-    setAiJudges((current) => ({ ...current, [row.id]: loadingState }))
-    const currentEvaluation = evaluations[row.id] ?? localEvaluationFor(row)
-    const issueTag = flags[row.id] || currentEvaluation.issueTags[0]
-    const calibrationContext = selectCalibrationCases(calibrationCases, {
-      modelId: row.id,
-      prompt: row.prompt,
-      visual: row.visual,
-      fileName: row.fileName,
-      issueTag,
+      evaluatedAt: previousState?.evaluatedAt,
+      progress: '准备测评',
     })
 
+    let releaseStorage: (() => void) | undefined
     try {
+      releaseStorage = await holdModelStorage()
+      const currentEvaluation = evaluations[row.id] ?? localEvaluationFor(row)
+      const issueTag = flags[row.id] || currentEvaluation.issueTags[0]
+      const calibrationContext = selectCalibrationCases(calibrationCases, {
+        modelId: row.id,
+        prompt: row.prompt,
+        visual: row.visual,
+        fileName: row.fileName,
+        issueTag,
+      })
       const result = await runAiGalleryJudge({
         id: row.id,
         prompt: row.prompt,
         visual: row.visual,
-        modelUrl: row.modelUrl,
+        modelUrl: calibratedModelUrl(row.modelUrl, row.frontYaw ?? 0),
         judgeModel: aiJudgeModel,
+        reviewStrategy,
         fileName: row.fileName,
         textureCount: row.textureCount,
+        materialResources: row.materialResources,
         materialCount: row.materialCount,
         uvMeshCount: row.uvMeshCount,
         meshCount: row.meshCount,
-        forceRefresh,
+        triangleCount: row.triangleCount,
+        assetVersion:`${row.updatedAt ?? ""}:${row.fileSize ?? ""}`,
+        frontYaw: row.frontYaw ?? 0,
+        forceRefresh: forceRefresh || row.frontYaw !== undefined,
         calibrationCases: calibrationContext,
+        onProgress: (progress) => {
+          timing?.progress(progress)
+          const current = aiJudgesRef.current[row.id]
+          if (current?.status === 'loading') updateAiJudge(row.id, { ...current, progress })
+        },
       })
-      setAiJudges((current) => ({
-        ...current,
-        [row.id]: { status: 'ready', evaluation: result.evaluation, model: result.model },
-      }))
-      aiJudgesRef.current = { ...aiJudgesRef.current, [row.id]: { status: 'ready', evaluation: result.evaluation, model: result.model } }
-      const persistenceResponse = await fetch('/api/evaluations', {
+      timing?.progress('保存测评结果')
+      updateAiJudge(row.id, { ...aiJudgesRef.current[row.id], status: 'loading', progress: '保存测评结果' })
+      const evaluatedAt = new Date().toISOString()
+      const persistenceResponse = await agentFetch('/api/evaluations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -815,69 +1009,93 @@ function App() {
           modelUrl: row.modelUrl,
           fileName: row.fileName ?? row.modelUrl,
           judgeModel: result.model,
-          evaluatedAt: new Date().toISOString(),
+          evaluatedAt,
           evaluation: result.evaluation,
         } satisfies StoredEvaluation),
       })
       if (!persistenceResponse.ok) throw new Error('AI result completed but could not be saved to disk')
+      const persisted = await persistenceResponse.json() as { ok?: boolean; error?: string }
+      if (persisted.ok !== true) throw new Error(persisted.error || 'AI result completed but could not be saved to disk')
+      // Stay in loading state through persistence so a batch cannot finish or start again too early.
+      // The successful run has just re-read source weights. Do not let the older manifest scan override them.
+      if (result.evaluation.skinWeightAudit || result.evaluation.rig) setRows(current => current.map(item =>
+        modelKey(item) === modelKey(row) ? {
+          ...item,
+          ...(result.evaluation.skinWeightAudit ? { skinWeightAudit: result.evaluation.skinWeightAudit } : {}),
+          ...(result.evaluation.rig ? { rig: result.evaluation.rig } : {}),
+        } : item))
+      updateAiJudge(row.id, { status: 'ready', evaluation: result.evaluation, model: result.model, evaluatedAt })
+      timing?.finish('success', { actualModel:result.model })
       return true
     } catch (error) {
-      setAiJudges((current) => ({
-        ...current,
-        [row.id]: {
-          status: 'error',
-          evaluation: previousState?.evaluation,
-          model: previousState?.model,
-          error: error instanceof Error ? error.message : 'AI Judge failed',
-        },
-      }))
-      aiJudgesRef.current = { ...aiJudgesRef.current, [row.id]: { status: 'error', evaluation: previousState?.evaluation, model: previousState?.model, error: error instanceof Error ? error.message : 'AI Judge failed' } }
+      timing?.finish('failed', { note:'测评或结果保存失败；不计入成功用时对比。' })
+      await agentFetch('/api/evaluation-failures',{method:'POST',signal:AbortSignal.timeout(5000),headers:{'Content-Type':'application/json'},body:JSON.stringify({modelId:row.id,fileName:row.fileName,stage:aiJudgesRef.current[row.id]?.progress||'unknown',message:error instanceof Error?error.message:'测评失败',at:new Date().toISOString()})}).catch(()=>undefined)
+      updateAiJudge(row.id, {
+        status: 'error',
+        evaluation: previousState?.evaluation,
+        model: previousState?.model,
+        evaluatedAt: previousState?.evaluatedAt,
+        error: error instanceof Error ? error.message : 'AI Judge failed',
+      })
       return false
-    }
+    } finally { releaseStorage?.() }
   }
 
   const handleRunAllAi = async () => {
-    if (batchJudge.running) return
-    const pendingRows = rows.filter((row) => !aiJudges[row.id]?.evaluation && aiJudges[row.id]?.status !== 'loading')
+    if (!aiAgentReady || storageChangingRef.current || batchRunningRef.current || refreshPendingRef.current) return
+    const pendingRows = rows.filter((row) => {
+      const state = aiJudgesRef.current[row.id]
+      return !state?.evaluation && state?.status !== 'loading'
+    })
     if (!pendingRows.length) return
 
+    // A ref closes the double-click window before React commits the disabled buttons.
+    batchRunningRef.current = true
     setQueue('untested')
-    setBatchJudge({ running: true, total: pendingRows.length, completed: 0, failed: 0 })
-    let failed = 0
-    for (const [index, row] of pendingRows.entries()) {
-      const currentState = aiJudgesRef.current[row.id]
-      if (!currentState?.evaluation && currentState?.status !== 'loading') {
-        const succeeded = await handleRunAi(row)
-        if (!succeeded) failed += 1
-      }
-      setBatchJudge({ running: true, total: pendingRows.length, completed: index + 1, failed })
+    setSelectedFile('')
+    setModelQuery('')
+    setQueuePage(1)
+    cancelPendingPreviewRenders()
+    setBatchJudge({ kind: 'pending', running: true, total: pendingRows.length, completed: 0, failed: 0 })
+    try {
+      await runConcurrentEvaluations(pendingRows, row => handleRunAi(row, 'batch_pending'), (progress) => {
+        setBatchJudge({ kind: 'pending', running: true, ...progress })
+      })
+    } finally {
+      batchRunningRef.current = false
+      setBatchJudge((current) => ({ ...current, running: false }))
     }
-    setBatchJudge({ running: false, total: pendingRows.length, completed: pendingRows.length, failed })
   }
 
   const handleReRunAllAi = async () => {
-    if (batchJudge.running) return
-    const pendingRows = evaluatedRows.filter((row) => aiJudges[row.id]?.status !== 'loading')
+    if (!aiAgentReady || storageChangingRef.current || batchRunningRef.current || refreshPendingRef.current) return
+    const pendingRows = evaluatedRows.filter((row) => aiJudgesRef.current[row.id]?.status !== 'loading')
     if (!pendingRows.length) return
     const initialEvaluations = new Map(pendingRows.map((row) => [row.id, aiJudgesRef.current[row.id]?.evaluation]))
 
-    setBatchJudge({ running: true, total: pendingRows.length, completed: 0, failed: 0 })
+    // Retain the existing sequential re-evaluation behavior; this change targets pending models only.
+    batchRunningRef.current = true
+    setBatchJudge({ kind: 'rerun', running: true, total: pendingRows.length, completed: 0, failed: 0 })
     let failed = 0
-    for (const [index, row] of pendingRows.entries()) {
-      const currentState = aiJudgesRef.current[row.id]
-      const wasUpdatedManually = currentState?.evaluation !== initialEvaluations.get(row.id)
-      if (currentState?.status !== 'loading' && !wasUpdatedManually) {
-        const succeeded = await handleRunAi(row)
-        if (!succeeded) failed += 1
+    try {
+      for (const [index, row] of pendingRows.entries()) {
+        const currentState = aiJudgesRef.current[row.id]
+        const wasUpdatedManually = currentState?.evaluation !== initialEvaluations.get(row.id)
+        if (currentState?.status !== 'loading' && !wasUpdatedManually) {
+          const succeeded = await handleRunAi(row, 'batch_rerun')
+          if (!succeeded) failed += 1
+        }
+        setBatchJudge({ kind: 'rerun', running: true, total: pendingRows.length, completed: index + 1, failed })
       }
-      setBatchJudge({ running: true, total: pendingRows.length, completed: index + 1, failed })
+    } finally {
+      batchRunningRef.current = false
+      setBatchJudge((current) => ({ ...current, running: false }))
     }
-    setBatchJudge({ running: false, total: pendingRows.length, completed: pendingRows.length, failed })
   }
 
   const handleClearEvaluations = async () => {
-    if (batchJudge.running) return
-    const response = await fetch('/api/evaluations', { method: 'DELETE' })
+    if (batchRunningRef.current || Object.values(aiJudgesRef.current).some(state => state.status === 'loading')) return
+    const response = await agentFetch('/api/evaluations', { method: 'DELETE' })
     if (!response.ok) throw new Error('Unable to clear evaluation records')
     setAiJudges({})
     aiJudgesRef.current = {}
@@ -886,61 +1104,74 @@ function App() {
     setFlags({})
     setQueue('untested')
     setQueuePage(1)
-    setBatchJudge({ running: false, total: 0, completed: 0, failed: 0 })
+    setBatchJudge({ kind: 'pending', running: false, total: 0, completed: 0, failed: 0 })
   }
 
-  const aiReadyCount = Object.values(aiJudges).filter((state) => state.evaluation).length
   const loadingCount = Object.values(aiJudges).filter((state) => state.status === 'loading').length
 
+  const selectedIndex = selectedRow ? visibleRows.indexOf(selectedRow) : -1
+  const busy = batchJudge.running || loadingCount > 0 || storageChanging
+  const connectionLabel = manifestState === 'loading' ? '连接中' : manifestState === 'error' ? '未连接' : agentUpgradeRequired ? '需要升级' : '已连接'
+  const confirmAction=async()=>{
+    const action=confirmation;setConfirmation(null);setOperationError('')
+    try{if(action==='clear')await handleClearEvaluations();else if(action==='rerun')await handleReRunAllAi()}
+    catch(error){setOperationError(error instanceof Error?error.message:'操作失败，请重试。')}
+  }
   return (
-    <main className="app-shell">
-      <header className="app-topbar">
-        <div className="brand-block">
-          <span>Gen3D 展示库评测</span>
-          <h1>3D 模型展示库审核</h1>
+    <main className={`app-shell workspace-app${focused?' focus-view':''}`}>
+      <header className="workspace-topbar">
+        <div className="workspace-brand"><span aria-hidden="true" className="brand-mark">G</span><div><h1>3D模型测评工具</h1><button className={`connection-status ${aiAgentReady?'ready':'attention'}`} type="button" onClick={()=>setSupportOpen(true)}><i aria-hidden="true"/>{connectionLabel}</button></div></div>
+        <div className="workspace-header-actions">
+          <ComponentDownload open={supportOpen} onOpenChange={changeSupportOpen} connectionLabel={connectionLabel} onReconnect={()=>void refreshManifest().catch(()=>undefined)} reconnectDisabled={busy||manifestState==='loading'}/>
+        <div className="workspace-primary-actions">
+          <button type="button" onClick={()=>setStorageOpen(true)} disabled={busy||tripoBatchImport.running||Boolean(importingProjectId)}>存储设置</button>
+          <button type="button" disabled={storageChanging} onClick={()=>setImportOpen(true)}>导入模型</button>
+          <label className="judge-model-select"><span>AI 模型</span><select aria-label="AI 测评模型" value={aiJudgeModel} onChange={event=>setAiJudgeModel(event.target.value)}>{aiJudgeModels.map(model=><option value={model.value} key={model.value}>{model.label}</option>)}</select></label>
+          <button className="primary" type="button" disabled={!aiAgentReady||busy||!untestedRows.length} onClick={handleRunAllAi}>{batchJudge.running&&batchJudge.kind==='pending'?'测评中…':`测评未测模型${untestedRows.length?' ('+untestedRows.length+')':''}`}</button>
+          <button className="secondary-action" type="button" disabled={busy||manifestState==='loading'} onClick={()=>void refreshManifest().catch(()=>undefined)}>同步</button>
+          <WorkspaceMenu><button type="button" disabled={!aiAgentReady||busy||!evaluatedRows.length} onClick={()=>setConfirmation('rerun')}>重新测评全部已测模型</button><hr/><button type="button" className="danger-action" disabled={busy||!evaluatedRows.length} onClick={()=>setConfirmation('clear')}>清空测评记录</button></WorkspaceMenu>
         </div>
-        <div className="topbar-controls">
-          <label>
-          <span>AI 模型</span>
-            <select value={aiJudgeModel} onChange={(event) => setAiJudgeModel(event.target.value)}>
-              {aiJudgeModels.map((model) => <option value={model.value} key={model.value}>{model.label}</option>)}
-            </select>
-          </label>
-          <button
-            className="batch-judge-button"
-            type="button"
-            disabled={batchJudge.running || !untestedRows.length || loadingCount > 0}
-            onClick={handleRunAllAi}
-          >
-            {batchJudge.running ? `测评中 ${batchJudge.completed}/${batchJudge.total}` : `一键测评 ${untestedRows.length}`}
-          </button>
-          <button className="batch-judge-button" type="button" disabled={batchJudge.running || !evaluatedRows.length || loadingCount > 0} onClick={handleReRunAllAi}>
-            {batchJudge.running ? `重新测评中 ${batchJudge.completed}/${batchJudge.total}` : `重新测评已测模型 ${evaluatedRows.length}`}
-          </button>
-          <button className="batch-judge-button" type="button" disabled={batchJudge.running} onClick={() => void handleClearEvaluations()}>
-            清空测评记录
-          </button>
-          {batchJudge.total > 0 && !batchJudge.running ? <small className={batchJudge.failed ? 'batch-status error' : 'batch-status'}>
-            已完成 {batchJudge.completed}/{batchJudge.total}{batchJudge.failed ? `，失败 ${batchJudge.failed}` : ''}
-          </small> : null}
         </div>
       </header>
-
-      <section className="metric-strip">
-        <div><span>本地模型</span><b>{manifestState === 'loading' ? '...' : rows.length}</b><small>{manifestState === 'error' ? '清单加载失败，当前使用演示队列' : '模型目录：public/models'}</small></div>
-        <div><span>未测评</span><b>{untestedRows.length}</b><small>等待 AI 测评</small></div>
-        <div><span>拒绝</span><b>{rejectedRows.length}</b><small>未通过自动筛选</small></div>
-        <div><span>人工审核</span><b>{reviewRows.length}</b><small>等待人工选择</small></div>
-        <div><span>通过</span><b>{passedRows.length}</b><small>通过自动筛选</small></div>
-        <div><span>已完成 AI 测评</span><b>{aiReadyCount}</b><small>{loadingCount ? `${loadingCount} 个测评中` : '空闲'}</small></div>
-        <div><span>校准案例</span><b>{calibrationCases.length}</b><small>已保存到本地浏览器</small></div>
+      {manifestState==='error'||agentUpgradeRequired?<div className="workspace-connection-alert" role="alert"><span>{manifestState==='error'?'未连接本地组件。':'请升级本地组件至 1.4.0，以使用存储设置和当前测评规则。'}已有结果不会被删除。</span><button type="button" onClick={()=>setSupportOpen(true)}>处理连接</button></div>:null}
+      {batchJudge.total>0?<div className="workspace-batch-status" role="status"><span>{batchJudge.running?'批量测评中':'本批已结束'} · {batchJudge.completed}/{batchJudge.total}</span><span>{batchJudge.failed?`失败 ${batchJudge.failed}`:'无失败任务'}</span></div>:loadingCount>0?<div className="workspace-batch-status" role="status">{loadingCount} 个模型测评中</div>:null}
+      {operationError?<div className="workspace-connection-alert" role="alert">{operationError}<button type="button" onClick={()=>setOperationError('')}>关闭</button></div>:null}
+      <section className={`workspace-shell${listCollapsed||focused?' list-collapsed':''}`} aria-label="模型审核工作区">
+        <aside className="workspace-sidebar" aria-label="模型列表" hidden={listCollapsed||focused}>
+          <header><h2>模型 <span>{rows.length}</span></h2><button className="icon-action" type="button" aria-label="收起模型列表" onClick={()=>setListCollapsed(true)}>‹</button></header>
+          <div className="workspace-search"><input type="search" aria-label="搜索模型编号或名称" placeholder="搜索编号、名称或文件" value={modelQuery} onChange={event=>searchModels(event.target.value)}/>{modelQuery?<button type="button" aria-label="清空模型搜索" onClick={()=>searchModels('')}>×</button>:null}</div>
+          <div className="workspace-filters" aria-label="按测评结果筛选">{untestedRows.length>0?<button type="button" aria-pressed={activeQueue==='untested'} onClick={()=>changeQueue('untested')}>未测评 <b>{untestedRows.length}</b></button>:null}{([['rejected','拒绝',rejectedRows.length],['review','人工审核',reviewRows.length],['passed','通过',passedRows.length]] as const).map(([key,label,count])=><button type="button" aria-pressed={activeQueue===key} className={key} key={key} onClick={()=>changeQueue(key)}>{label} <b>{count}</b></button>)}</div>
+          <nav className="workspace-model-list" aria-label="模型选择">
+            {pagedRows.map(row => {
+              const state = aiJudges[row.id]
+              const decision = state?.evaluation ? postScreeningDecisions[row.id] : 'UNTESTED'
+              const selected = Boolean(selectedRow && modelKey(selectedRow) === modelKey(row))
+              const thumbnail = modelThumbnailIdentity(row)
+              return <button type="button" className={`workspace-model-row${selected ? ' selected' : ''}`} key={modelKey(row)} aria-current={selected ? 'true' : undefined} data-list-model-id={row.id} onClick={() => selectRow(row)}>
+                <ModelThumbnail cacheKey={thumbnail.key} url={thumbnail.url} paused={busy || focused || listCollapsed || !resultsReady}/>
+                <div className="model-row-copy">
+                  <div className="model-row-top"><span>{row.id}</span><span className={`row-decision ${decision.toLowerCase()}`}>{decision === 'UNTESTED' ? '未测评' : decisionLabels[decision]}</span></div>
+                  <strong title={row.prompt}>{readableModelName(row.prompt)}</strong>
+                  <div className="model-row-bottom"><span>{state?.status === 'loading' ? '测评中…' : state?.status === 'error' ? '本轮失败' : visualLabels[row.visual]}</span><span>{state?.evaluation ? `吸引力 ${state.evaluation.appealScore}` : '—'}</span></div>
+                </div>
+              </button>
+            })}
+            {!pagedRows.length?<div className="workspace-list-empty">{manifestState==='loading'?'正在读取模型…':modelQuery?'没有匹配的模型。':rows.length?'此分类暂无模型。':'还没有导入模型。'}{modelQuery?<button type="button" onClick={()=>searchModels('')}>清空搜索</button>:null}</div>:null}
+          </nav>
+          <footer className="workspace-list-footer"><span>{visibleRows.length} 个{modelQuery?'匹配结果':''}</span><div><button type="button" aria-label="上一页模型" disabled={visiblePage===1} onClick={()=>changeQueuePage(visiblePage-1)}>‹</button><span>{visiblePage}/{totalQueuePages}</span><button type="button" aria-label="下一页模型" disabled={visiblePage===totalQueuePages} onClick={()=>changeQueuePage(visiblePage+1)}>›</button></div></footer>
+        </aside>
+        <section className="workspace-selected" aria-label="当前模型">
+          {listCollapsed&&!focused?<button className="show-model-list" type="button" onClick={()=>setListCollapsed(false)}>展开模型列表</button>:null}
+          {!resultsReady&&manifestState!=='error'?<div className="workspace-empty" role="status"><h2>正在读取模型与结果…</h2></div>:selectedRow?<ModelCard key={modelKey(selectedRow)} row={selectedRow} postScreeningDecision={postScreeningDecisions[selectedRow.id]} classification={classifications[selectedRow.id]} evaluation={evaluations[selectedRow.id]} aiState={aiJudges[selectedRow.id]} aiAvailable={aiAgentReady} manualScore={manualScores[selectedRow.id]} flag={flags[selectedRow.id]??''} onRunAi={handleRunAi} onScore={handleScore} onFlag={handleFlag} focused={focused} onToggleFocus={()=>setFocused(v=>!v)} onPrevious={()=>moveSelection(-1)} onNext={()=>moveSelection(1)} hasPrevious={selectedIndex>0} hasNext={selectedIndex>=0&&selectedIndex<visibleRows.length-1}/>:<div className="workspace-empty"><div aria-hidden="true">◇</div><h2>{rows.length?'选择其他分类或模型':'导入模型，开始查看'}</h2><p>{rows.length?'选择模型后，即可在这里查看3D与测评结果。':'支持批量粘贴模型 ID 或 Tripo 链接。'}</p><button className="primary" type="button" onClick={()=>setImportOpen(true)}>导入模型</button></div>}
+        </section>
       </section>
-
+      <ModelStorageSettings open={storageOpen} onClose={closeStorage} taskBusy={batchJudge.running||loadingCount>0||tripoBatchImport.running||Boolean(importingProjectId)} onChanging={updateStorageChanging} onChanged={async()=>{cancelPendingPreviewRenders();await refreshManifest()}}/>
+      <WorkspaceDialog open={importOpen} title="导入模型" wide onClose={()=>setImportOpen(false)}>
       <section className="tripo-pool" aria-label="Tripo 样例模型池">
         <header>
           <div>
-            <span>Tripo 样例模型池</span>
-            <b>{tripoState === 'ready' ? `${tripoTotal.toLocaleString()} 个账户项目` : '按需导入测试模型'}</b>
+            <span>导入模型</span>
+            <b>{tripoState === 'ready' ? `${tripoTotal.toLocaleString()} 个账户项目` : '粘贴链接或从账户选择'}</b>
           </div>
           <div className="tripo-actions">
             {tripoState === 'ready' ? <>
@@ -949,33 +1180,54 @@ function App() {
               <button type="button" title="下一页" disabled={tripoOffset + tripoProjects.length >= tripoTotal} onClick={() => loadTripoProjects(tripoOffset + 12)}>下一页</button>
             </> : null}
             <button className="primary" type="button" disabled={tripoState === 'loading'} onClick={() => loadTripoProjects(0)}>
-              {tripoState === 'loading' ? '加载中...' : tripoState === 'ready' ? '刷新' : '连接命令行工具'}
+              {tripoState === 'loading' ? '加载中...' : tripoState === 'ready' ? '刷新' : '加载我的 Tripo 项目'}
             </button>
           </div>
         </header>
+        <aside className="import-cli-notice" aria-label="导入前准备">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>
+          <div><strong>首次使用，请先下载 Tripo CLI</strong><p>安装本地组件并登录你的 Tripo 账号后，即可导入模型。已安装并登录可直接使用，无需重复下载。</p></div>
+          <button type="button" aria-haspopup="dialog" onClick={() => { returnToImportRef.current = true; setImportOpen(false); setSupportOpen(true) }}>下载 CLI 与安装说明</button>
+        </aside>
+        <ModelStorageImportLocation onOpen={()=>{returnFromStorageRef.current=true;setImportOpen(false);setStorageOpen(true)}}/>
         <div className="tripo-id-import">
           <label htmlFor="tripo-project-ids">
-            <span>按 Project ID 批量加载</span>
+            <span>模型 ID 或链接</span>
             <textarea
               id="tripo-project-ids"
               value={tripoProjectIds}
               disabled={tripoBatchImport.running}
-              placeholder={'每行输入一个 Project ID，也支持逗号或空格分隔'}
+              placeholder={'粘贴模型 ID 或 Tripo 链接，每行一个；支持直接粘贴表格'}
+              aria-describedby="tripo-input-summary"
+              aria-invalid={parsedTripoProjects.invalid.length > 0}
               onChange={(event) => setTripoProjectIds(event.target.value)}
             />
+            <small id="tripo-input-summary" className={parsedTripoProjects.invalid.length ? 'tripo-input-summary invalid' : 'tripo-input-summary'} role="status" aria-live="polite">
+              {tripoProjectIds.trim()
+                ? `已识别 ${parsedTripoProjects.projectIds.length} 个不同模型${parsedTripoProjects.duplicateCount ? `，已去重 ${parsedTripoProjects.duplicateCount} 项` : ''}${parsedTripoProjects.invalid.length ? `；${parsedTripoProjects.invalid.length} 项无效，请先修正` : ''}`
+                : '支持批量粘贴 ID 或链接，自动去重。'}
+            </small>
           </label>
           <div className="tripo-id-actions">
-            <button type="button" disabled={tripoBatchImport.running || !tripoProjectIds.trim()} onClick={importTripoProjectIds}>
+            <button type="button" disabled={tripoBatchImport.running || !parsedTripoProjects.projectIds.length || parsedTripoProjects.invalid.length > 0} onClick={importTripoProjectIds}>
               {tripoBatchImport.running ? `加载中 ${tripoBatchImport.completed}/${tripoBatchImport.total}` : '批量加载模型'}
             </button>
-            <small>模型将导出为 GLB 并保存到 public/models</small>
+
           </div>
         </div>
+        {parsedTripoProjects.invalid.length ? <details className="tripo-import-failures tripo-input-errors" open>
+          <summary>输入格式问题（{parsedTripoProjects.invalid.length}）</summary>
+          <ul>{parsedTripoProjects.invalid.map((item, index) => <li key={index}><b>{item.input}</b><span>{item.reason}</span></li>)}</ul>
+        </details> : null}
         {tripoBatchImport.failures.length ? <details className="tripo-import-failures">
           <summary>查看失败项目（{tripoBatchImport.failures.length}）</summary>
           <ul>{tripoBatchImport.failures.map((failure) => <li key={failure.projectId}><b>{failure.projectId}</b><span>{failure.error}</span></li>)}</ul>
         </details> : null}
         {tripoMessage ? <p className={tripoState === 'error' ? 'tripo-message error' : 'tripo-message'}>{tripoMessage}</p> : null}
+        {tripoInputWarnings.length ? <details className="tripo-import-failures">
+          <summary>输入图获取说明（{tripoInputWarnings.length}）</summary>
+          <ul>{tripoInputWarnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+        </details> : null}
         {tripoState === 'ready' ? <div className="tripo-projects">
           {tripoProjects.map((project) => (
             <article key={project.project_id}>
@@ -995,63 +1247,13 @@ function App() {
         </div> : null}
       </section>
 
-      <section className="workbench">
-        <div className="queue-tabs">
-          <button className={queue === 'untested' ? 'active' : ''} type="button" onClick={() => changeQueue('untested')}>
-            未测评 <b>{untestedRows.length}</b>
-          </button>
-          <button className={queue === 'rejected' ? 'active' : ''} type="button" onClick={() => changeQueue('rejected')}>
-            拒绝 <b>{rejectedRows.length}</b>
-          </button>
-          <button className={queue === 'review' ? 'active' : ''} type="button" onClick={() => changeQueue('review')}>
-            人工审核 <b>{reviewRows.length}</b>
-          </button>
-          <button className={queue === 'passed' ? 'active' : ''} type="button" onClick={() => changeQueue('passed')}>
-            通过 <b>{passedRows.length}</b>
-          </button>
-        </div>
-
-        <div className="queue-note">
-          {queue === 'untested' ? '等待 AI 测评的模型。实时工作流中，此状态通常只会短暂存在。'
-            : queue === 'rejected' ? '未通过二次自动筛选的模型。仍可进行人工评分，用于校准。'
-              : queue === 'review' ? '处于边界条件或存在不确定性的模型，等待人工选择。'
-                : '已通过二次自动筛选，可进入展示库候选池的模型。'}
-        </div>
-
-        {visibleRows.length > modelsPerPage ? <div className="queue-pagination">
-          <button type="button" title="上一页" disabled={visiblePage === 1} onClick={() => changeQueuePage(visiblePage - 1)}>←</button>
-          <span>第 {visiblePage} / {totalQueuePages} 页 · 当前显示 {(visiblePage - 1) * modelsPerPage + 1}-{Math.min(visiblePage * modelsPerPage, visibleRows.length)} / {visibleRows.length}</span>
-          <button type="button" title="下一页" disabled={visiblePage === totalQueuePages} onClick={() => changeQueuePage(visiblePage + 1)}>→</button>
-        </div> : null}
-
-        <div className="model-list">
-          {pagedRows.length ? pagedRows.map((row) => (
-            <ModelCard
-              row={row}
-              rejected={queue === 'rejected'}
-              postScreeningDecision={postScreeningDecisions[row.id]}
-              evaluation={evaluations[row.id]}
-              aiState={aiJudges[row.id]}
-              manualScore={manualScores[row.id]}
-              flag={flags[row.id] ?? ''}
-              calibrationCount={calibrationCases.length}
-              onRunAi={handleRunAi}
-              onScore={handleScore}
-              onFlag={handleFlag}
-              key={row.id}
-            />
-          )) : <div className="empty-state">此队列中没有模型。</div>}
-        </div>
-
-        {visibleRows.length > modelsPerPage ? <div className="queue-pagination bottom">
-          <button type="button" title="上一页" disabled={visiblePage === 1} onClick={() => changeQueuePage(visiblePage - 1, true)}>←</button>
-          <span>第 {visiblePage} / {totalQueuePages} 页</span>
-          <button type="button" title="下一页" disabled={visiblePage === totalQueuePages} onClick={() => changeQueuePage(visiblePage + 1, true)}>→</button>
-        </div> : null}
-      </section>
+      </WorkspaceDialog>
+      <WorkspaceDialog open={confirmation!==null} title={confirmation==='clear'?'清空测评记录':'重新测评全部已测模型'} onClose={()=>setConfirmation(null)}>
+        <p>{confirmation==='clear'?'将清空当前全部测评记录与人工校准记录，模型文件保留。确认继续吗？':`将对全部 ${evaluatedRows.length} 个已测模型重新发起测评，可能产生 API 费用。当前搜索和分类筛选不会限制此操作范围。`}</p>
+        <div className="dialog-actions"><button type="button" onClick={()=>setConfirmation(null)}>取消</button><button type="button" className={confirmation==='clear'?'danger-action':'primary'} disabled={busy} onClick={()=>void confirmAction()}>{confirmation==='clear'?'确认清空':'确认重新测评'}</button></div>
+      </WorkspaceDialog>
     </main>
   )
 }
 
 export default App
-

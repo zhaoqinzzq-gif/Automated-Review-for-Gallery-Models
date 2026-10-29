@@ -2,11 +2,14 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
+import { downloadInputImages, selectPrimaryInputImage, type InputImagesResult } from './tripoInputImages.ts'
+import { gen3dModelsDir } from './storagePaths.ts'
 
 const execFileAsync = promisify(execFile)
-const defaultCliPath = 'E:\\tripo-cli-win-v0.0.0-canary.364afc1\\tripo-cli-win-v0.0.0-canary.364afc1\\bin\\win32-x64\\tripo.exe'
+const defaultCliPath = path.join(process.env.LOCALAPPDATA || process.env.USERPROFILE || '.', 'Gen3DEvalControl', 'app', 'runtime', 'win32-x64', 'tripo-account.exe')
 
 type SyncRequest = {
   projectId?: string
@@ -14,7 +17,7 @@ type SyncRequest = {
   operatorId?: string
 }
 
-type ImportRecord = {
+export type ImportRecord = Partial<InputImagesResult> & {
   projectId: string
   projectName: string
   operatorId?: string
@@ -47,7 +50,7 @@ function safeName(value: string) {
   return value.replace(/[^a-zA-Z0-9 _+.-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'tripo-model'
 }
 
-function readImportRecords(modelDir: string): ImportRecord[] {
+export function readImportRecords(modelDir: string): ImportRecord[] {
   const metadataPath = path.join(modelDir, '.tripo-imports.json')
   if (!fs.existsSync(metadataPath)) return []
   try {
@@ -68,6 +71,7 @@ async function runCli(cliPath: string, args: string[]) {
     windowsHide: true,
     timeout: 180000,
     maxBuffer: 10 * 1024 * 1024,
+    env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !['TRIPO_API_KEY', 'TRIPO_BASE_URL'].includes(key))),
   })
   return JSON.parse(result.stdout.trim()) as Record<string, unknown>
 }
@@ -76,7 +80,7 @@ function removeFailedOutput(outputPath: string) {
   if (fs.existsSync(outputPath)) fs.rmSync(outputPath, { force: true })
 }
 
-function detectModelExtension(filePath: string) {
+export function detectModelExtension(filePath: string) {
   const file = fs.openSync(filePath, 'r')
   const header = Buffer.alloc(512)
   const bytesRead = fs.readSync(file, header, 0, header.length, 0)
@@ -84,14 +88,16 @@ function detectModelExtension(filePath: string) {
   const bytes = header.subarray(0, bytesRead)
   if (bytes.length >= 4 && bytes.toString('ascii', 0, 4) === 'glTF') return '.glb'
   const text = bytes.toString('utf8').trimStart()
-  if (text.startsWith('{') && /asset\s*:\s*\{/.test(text)) return '.gltf'
+  if (/^(?:; FBX|FBXHeaderExtension\s*:)/m.test(text)) return '.fbx'
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) throw new Error('该操作返回模型压缩包，不能把ZIP当作GLB读取。请导出含骨骼/动画且贴图内嵌的GLB或FBX后再导入。')
+  if (text.startsWith('{') && /"asset"\s*:\s*\{/.test(text)) return '.gltf'
   if (bytes.length >= 18 && bytes.toString('ascii', 0, 18) === 'Kaydara FBX Binary') return '.fbx'
   if (/^(#|o\s|v\s|mtllib\s|usemtl\s)/m.test(text)) return '.obj'
   throw new Error('Downloaded operator result uses an unsupported or unrecognized model format')
 }
 
 export function tripoSyncPlugin(env: Record<string, string>): Plugin {
-  const cliPath = env.TRIPO_ACCOUNT_CLI || defaultCliPath
+  const cliPath = process.env.TRIPO_ACCOUNT_CLI || env.TRIPO_ACCOUNT_CLI || defaultCliPath
   return {
     name: 'tripo-project-sync',
     configureServer(server) {
@@ -114,25 +120,37 @@ export function tripoSyncPlugin(env: Record<string, string>): Plugin {
         try {
           const body = await readBody(request)
           const projectId = body.projectId?.trim()
-          if (!projectId) return sendJson(response, 400, { ok: false, error: 'projectId is required' })
-          const modelDir = path.join(process.cwd(), 'public', 'models')
+          if (!projectId || !/^[a-zA-Z0-9_-]{1,200}$/.test(projectId)) return sendJson(response, 400, { ok: false, error: '请填写有效的 Project ID。' })
+          const requestedOperatorId = body.operatorId?.trim()
+          if (requestedOperatorId && !/^[a-zA-Z0-9_-]{1,200}$/.test(requestedOperatorId)) return sendJson(response, 400, { ok: false, error: '请填写有效的 Operator ID。' })
+          const modelDir = gen3dModelsDir(process.cwd())
           fs.mkdirSync(modelDir, { recursive: true })
-          const records = readImportRecords(modelDir)
-          const existing = records.find((item) => item.projectId === projectId)
-          if (existing && fs.existsSync(path.join(modelDir, existing.fileName))) {
-            const stat = fs.statSync(path.join(modelDir, existing.fileName))
-            return sendJson(response, 200, { ok: true, alreadyImported: true, fileName: existing.fileName, fileSize: stat.size })
+          const withInputImages = async (record: ImportRecord) => {
+            const primary = selectPrimaryInputImage(record)
+            const cached = record.inputImageStatus === 'ready' && primary.inputImageFiles.length === 1
+              && primary.inputImageFiles.every((file) => /^input-images\/[a-f0-9]{64}\.(png|jpg|webp)$/.test(file) && fs.existsSync(path.join(modelDir, file)))
+            const result = cached ? { ...record, ...primary, inputImageSchemaVersion: 3 } : { ...record, ...await downloadInputImages(projectId, record.operatorId, modelDir) }
+            writeImportRecords(modelDir, [result, ...readImportRecords(modelDir).filter((item) => item.fileName !== record.fileName)])
+            return { inputImageStatus: result.inputImageStatus, inputImageCount: result.inputImageFiles?.length || 0, inputImageMessage: result.inputImageMessage }
           }
+          // Resolve the selected/current operator before cache lookup: a project can acquire a rig or action later.
           const project = await runCli(cliPath, ['project', 'get', projectId]) as ProjectDetails
-          const operatorId = body.operatorId?.trim() || project.operator?.operator_id?.trim()
+          const operatorId = requestedOperatorId || project.operator?.operator_id?.trim()
           const projectName = project.project_name?.trim() || body.projectName?.trim() || projectId
-          if (!operatorId) throw new Error('Project is visible, but no downloadable operator result was found')
-          if (project.operator?.status && project.operator.status !== 'success') {
+          if (!operatorId || !/^[a-zA-Z0-9_-]{1,200}$/.test(operatorId)) throw new Error('Project is visible, but no valid downloadable operator result was found')
+          if (operatorId === project.operator?.operator_id && project.operator?.status && project.operator.status !== 'success') {
             throw new Error(`Project operator is not ready: ${project.operator.status}`)
+          }
+          const records = readImportRecords(modelDir)
+          const existing = records.find(item => item.projectId === projectId && item.operatorId === operatorId && fs.existsSync(path.join(modelDir,item.fileName)))
+          if (existing) {
+            const stat = fs.statSync(path.join(modelDir, existing.fileName))
+            const imageResult = await withInputImages(existing)
+            return sendJson(response, 200, { ok: true, alreadyImported: true, operatorId, fileName: existing.fileName, fileSize: stat.size, ...imageResult })
           }
 
           const baseName = `z-tripo-${projectId.slice(0, 8)}-${safeName(projectName)}`
-          const temporaryPath = path.join(modelDir, `.tripo-download-${projectId}.tmp`)
+          const temporaryPath = path.join(modelDir, `.tripo-download-${projectId}-${randomUUID()}.tmp`)
           try {
             removeFailedOutput(temporaryPath)
             await runCli(cliPath, ['export', projectId, '--operator-id', operatorId, '--output', temporaryPath])
@@ -141,10 +159,16 @@ export function tripoSyncPlugin(env: Record<string, string>): Plugin {
             let fileName = baseName + extension
             let outputPath = path.join(modelDir, fileName)
             if (fs.existsSync(outputPath)) {
-              fileName = baseName + '-' + projectId.slice(0, 8) + extension
+              fileName = baseName + '-op-' + operatorId.slice(0,12) + extension
               outputPath = path.join(modelDir, fileName)
+              if (fs.existsSync(outputPath)) {
+                fileName = baseName + '-op-' + operatorId.slice(0,12) + '-' + randomUUID().slice(0,12) + extension
+                outputPath = path.join(modelDir, fileName)
+              }
             }
-            fs.renameSync(temporaryPath, outputPath)
+            // Exclusive copy prevents two simultaneous imports from replacing an existing variant.
+            fs.copyFileSync(temporaryPath, outputPath, fs.constants.COPYFILE_EXCL)
+            removeFailedOutput(temporaryPath)
             const stat = fs.statSync(outputPath)
             if (stat.size <= 0) {
               removeFailedOutput(outputPath)
@@ -157,8 +181,9 @@ export function tripoSyncPlugin(env: Record<string, string>): Plugin {
               fileName,
               importedAt: new Date().toISOString(),
             }
-            writeImportRecords(modelDir, [nextRecord, ...records.filter((item) => item.projectId !== projectId)])
-            sendJson(response, 200, { ok: true, alreadyImported: false, fileName, fileSize: stat.size })
+            writeImportRecords(modelDir, [nextRecord, ...readImportRecords(modelDir).filter((item) => item.fileName !== nextRecord.fileName)])
+            const imageResult = await withInputImages(nextRecord)
+            sendJson(response, 200, { ok: true, alreadyImported: false, operatorId, fileName, fileSize: stat.size, ...imageResult })
           } catch (downloadError) {
             removeFailedOutput(temporaryPath)
             throw downloadError

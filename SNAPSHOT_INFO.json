@@ -1,0 +1,22 @@
+{
+  "snapshot": "2026-10-29-before-proposed-skin-scoring",
+  "baseCommit": "eddee5e1dc26e9ca57eaadd0b4536339879012d1",
+  "skinPolicyEnabled": false,
+  "new100PointSkinFormulaImplemented": false,
+  "gardenUpdated": false,
+  "userDataIncluded": false,
+  "buildValidation": {
+    "node": "24.14.0",
+    "npm": "11.9.0",
+    "frontend": "passed",
+    "standaloneLocalAgent": "passed",
+    "publicAndPrivateProductionBuilds": "byte-identical"
+  },
+  "offlineTests": {
+    "smokeChecks": 35,
+    "boundedReviewScenarios": 13,
+    "sourceSkinChecks": 16,
+    "rigImportChecks": 4
+  },
+  "runtimeVerification": "No new AI calls or browser/GPU acceptance test in this source-backup task."
+}

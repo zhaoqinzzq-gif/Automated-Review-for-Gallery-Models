@@ -2,10 +2,13 @@
 
 ## 1. 判定管线与模块
 
+2026-10-12 新增主输入图辅助设计判断。当前规则概述见 [输入图辅助评分规则](REFERENCE_AWARE_SCORING_RULES.md)；下文旧版数值推导还需结合新规则的设计意图证据分支理解。新代码入口为 `galleryReference.ts` 与 `src/referencePolicy.ts`。材质标签不再自动压低完整度分，材质低信息量指标不能单独生成硬拒绝标签。
+
 ```text
-名称/文件名 → 语义名称与视觉类型 → 七视角截图
+名称/文件名 → 主输入图（设计意图）与七视角截图（实际结果）
 → 文件内贴图/材质/UV事实 → 人工校准案例
-→ 视觉模型结构化评价 → 服务端事实收口
+→ 先区分已保留设计、确认缺陷、未决意图
+→ 五维诊断评分（权重不变） → 服务端事实收口
 → AI原始完整性门槛与结论 → 二次机筛 → PASS/REVIEW/REJECT
 ```
 
@@ -92,7 +95,7 @@ evaluation.hasTexture = hasTextureResources
 evaluation.textureEffectiveness.applicable = hasTextureResources
 ```
 
-因此“是否含贴图资源”不由截图猜测。有贴图不等于贴图有效；模糊、错位、损坏、占位或无意义纹理仍由视觉规则处罚。无贴图资源不得 PASS，但其他方面优质时可 REVIEW。
+因此“是否含贴图资源”不由截图猜测。有贴图不等于贴图有效；模糊、错位、损坏、占位或无意义纹理仍由视觉规则处罚。无贴图资源通常进入 REVIEW；若主输入图明确支持简化材质且模型正确保留清晰色块和语义分区，可不因“资源缺失”这一事实单独降级，但不豁免其他质量门槛。
 
 ## 5. 问题证据 Schema
 
@@ -218,7 +221,7 @@ AND (surfaceInformation >= 0.55 OR textureContribution >= 0.45)
 
 有限配色政策：黑色枪械、白色雕塑、灰色岩石生物、卡通色块不因颜色数量少受罚。单一主色、缺少微观噪点、非写实风格不能单独触发 REVIEW。只处罚真实信息损失：部件融合、关键结构消失、默认统一覆盖、结构对应弱或语义区分不足。
 
-`weak_monochrome` 或无贴图资源不得 PASS，但在无其他硬伤时可 REVIEW。材质表达硬标签的规则意图为：
+`weak_monochrome` 仍代表低信息量且影响可读性的统一覆盖。无贴图资源不再单独等同于材质损坏：有主输入图支持简化材质并确认实现一致时，按实际表现判断；没有这样的证据时进入 REVIEW。材质表达硬标签的规则意图为：
 
 ```text
 styleIntent < 0.55
@@ -270,7 +273,7 @@ FAIL 包括无 Mesh/渲染失败、明确分离、错误漂浮、错误穿插，
 
 FAIL 包括：`missing_or_damaged`；材质表达或关键区域缺图硬标签；严重贴图问题 `severity >= 0.72` 且 `affectedArea >= 0.20` 或 `multiviewPersistence >= 0.60`；至少两个贴图问题累计 `issueImpact >= 0.38` 且平均多视角持续性 `>= 0.60`。
 
-REVIEW 包括：无贴图资源；`weak_monochrome`；非有效的 `stylized_limited`；任一局部贴图问题 `severity >= 0.45`。
+REVIEW 包括：无贴图资源且没有输入图支持的简化材质证据；`weak_monochrome`；非有效的 `stylized_limited`；任一局部贴图问题 `severity >= 0.45`；以及无法区分设计意图和生成缺陷的具体异常。
 
 ### 10.3 Semantic
 
@@ -313,7 +316,7 @@ else PASS
 10. 仅设计悬浮导致的旧 REJECT → REVIEW；
 11. 仅可审核材质限制 → REVIEW；
 12. 旧结果贴图事实冲突 → REVIEW；
-13. 无贴图资源、`weak_monochrome`、非有效 `stylized_limited` → REVIEW；
+13. 无贴图资源且没有设计意图证据、`weak_monochrome`、非有效 `stylized_limited` → REVIEW；有证据支持简化材质时不因资源事实单独降级；
 14. 否则保留 AI 原始结论，包括未触发其他条件的浮雕/正面展示模型。
 
 ### 12.2 分数门槛
