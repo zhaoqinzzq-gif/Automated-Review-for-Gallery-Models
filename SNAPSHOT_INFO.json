@@ -1,6 +1,6 @@
 {
-  "snapshot": "2026-12-08-current-public-demo",
-  "previousPublicCommit": "628c34c69c3d515b9bc1c1670d5cdf2b90250796",
+  "snapshot": "2026-12-08-public-demo-appeal-reject-floor",
+  "previousPublicCommit": "e6d8e79d561de2a300b04b5a1c2fb411b0b5cbd8",
   "appealFormulaVersion": "2026-11-06-evidence-appeal-v6",
   "skinHealthPolicyVersion": "2026-10-29-skin-health-100-v1",
   "skinPolicyEnabled": true,
@@ -11,16 +11,15 @@
   "privateControlIncluded": false,
   "scope": "Public source sync only; no AI calls, historical rescoring, installer publication or deployment.",
   "validation": {
-    "node": "24.14.0",
+    "node": "v24.14.0",
     "frontendBuild": "passed",
     "standaloneAgentBuild": "passed",
-    "productionBuildEquivalentToLocalSource": true,
-    "offlineRuleTests": 232,
-    "offlineConcurrencyTests": 5,
-    "offlineBoundedReviewScenarios": 19,
-    "scoreDetailsUi": "passed",
-    "agentCompatibility": "passed",
-    "privacyGuardCases": 12,
+    "offlineRuleTests": 234,
+    "originalRuntimeFilesCopiedUnchanged": true,
+    "exactStagePrivacyAndSecrets": "required before push",
     "liveAiOrNativeInstallerTests": false
-  }
+  },
+  "classificationVersion": "2026-12-08-appeal-reject-floor-v4.4",
+  "minimumReviewAppeal": 0.7,
+  "minimumPassAppeal": 0.9
 }

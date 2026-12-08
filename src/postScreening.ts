@@ -188,6 +188,8 @@ export function postScreeningReason(evaluation: GalleryEvaluation, decision: Pos
   if (current) return `${asIsDecisionLabels[current.decision]}：${current.reasons.join('；')}`
   const material = materialAdmission(resources ?? evaluation.materialResources, hasTextureResources ? 1 : 0)
   if (material.action === 'reject') return '拒绝：' + material.reason
+  const appeal = appealAdmission(evaluation.appealScore)
+  if (decision === 'REJECT' && evaluation.eligibilityDecision !== 'INVALID' && appeal.rejected) return '拒绝：' + appeal.reason
   if (decision === 'REVIEW' && material.action === 'review') return '人工审核：' + material.reason
   if (decision === 'REVIEW' && !appealAdmission(evaluation.appealScore).eligible) return '人工审核：' + appealAdmission(evaluation.appealScore).reason
   const texturePresenceConflict = isLegacyTexturePresenceConflict(evaluation, hasTextureResources)
@@ -231,6 +233,7 @@ export function applyVisualPostScreening(evaluation: GalleryEvaluation, context?
   if (current) return current.decision
   const material = materialAdmission(resources ?? evaluation.materialResources, hasTextureResources ? 1 : 0)
   if (material.action === 'reject') return 'REJECT'
+  if (evaluation.eligibilityDecision !== 'INVALID' && appealAdmission(evaluation.appealScore).rejected) return 'REJECT'
   const texturePresenceConflict = isLegacyTexturePresenceConflict(evaluation, hasTextureResources)
   const classifiedFloating = floatingIssues(evaluation)
   const intentionalFloatingCorrection = rejectionOnlyComesFromIntentionalFloating(evaluation, classifiedFloating)

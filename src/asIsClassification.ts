@@ -6,7 +6,7 @@ import type { CandidateAssessment, FindingAssessment, PolicyDecision } from './a
 import type { OpenFinding } from './autonomousReview.ts'
 
 /** Classification is derived from saved evidence; raw AI reports are never rewritten. */
-export const asIsRulesVersion = '2026-11-05-subject-composition-v4.3'
+export const asIsRulesVersion = '2026-12-08-appeal-reject-floor-v4.4'
 export type AsIsDecision = 'PASS' | 'REVIEW' | 'REJECT'
 export type Acceptability = 'acceptable' | 'borderline' | 'unacceptable' | 'unresolved' | 'not_observed'
 export const asIsDecisionLabels: Record<AsIsDecision, string> = {
@@ -245,6 +245,9 @@ export function classifyAsIs(evaluation: GalleryEvaluation, resourceOverride?: M
   } else if (!traces.some(t => t.steps?.some(step => hasText(step.analysis)))) {
     decision = 'REVIEW'
     add('no_observation_result', '本轮未取得质量观察结果，无法形成质量结论。')
+  } else if (appeal.rejected && evaluation.eligibilityDecision !== 'INVALID') {
+    decision = 'REJECT'
+    add('appeal_below_reject_threshold', appeal.reason)
   } else {
     const boundary = findings.filter(f => f.acceptability === 'borderline' || f.acceptability === 'unresolved')
     for (const f of boundary) add(f.ruleCode, `${f.region}：${f.summary} ${f.reason}`)
