@@ -1,3 +1,4 @@
+import { buildArmatureAudits } from './skinHealthScore.ts'
 import { Matrix4 } from 'three'
 import { unzlibSync } from 'three/examples/jsm/libs/fflate.module.js'
 import { auditWeightMesh, summarizeSkinWeights, type SkinWeightAudit, type SkinWeightMeshAudit, type WeightInfluence } from './skinWeightAudit.ts'
@@ -85,10 +86,28 @@ export function auditFbxSkinWeights(bytes: Uint8Array): SkinWeightAudit {
     const objects=roots.find(n=>n.name==='Objects')?.children??[]
     const links=(roots.find(n=>n.name==='Connections')?.children??[]).filter(n=>n.name==='C').map(n=>({from:n.properties[1],to:n.properties[2]}))
     const byId=new Map(objects.map(n=>[n.properties[0],n]))
+    const parents = new Map<string, string>()
+    for (const link of links) if (byId.get(link.from)?.name === 'Model' && byId.get(link.to)?.name === 'Model') {
+      if (parents.has(String(link.from))) throw Error('骨骼节点存在多个父节点')
+      parents.set(String(link.from), String(link.to))
+    }
+    const seeds: { id: string; meshIds: string[]; bones: string[] }[] = []
     const arr=(n:Node,key:string) => { const v=n.children.find(c=>c.name===key)?.properties[0];return Array.isArray(v)?v:undefined }
     for(const skin of objects.filter(n=>n.name==='Deformer' && n.properties[2]==='Skin')) {
       const clusters=links.filter(l=>l.to===skin.properties[0]).map(l=>byId.get(l.from)).filter((n):n is Node=>n?.name==='Deformer' && n.properties[2]==='Cluster')
       const geometries=links.filter(l=>l.from===skin.properties[0]).map(l=>byId.get(l.to)).filter((n):n is Node=>n?.name==='Geometry')
+      const boneIds = new Set(clusters.flatMap(c => links.filter(l => l.to === c.properties[0] && byId.get(l.from)?.name === 'Model').map(l => String(l.from))))
+      // Include connected unweighted LimbNodes, but not arbitrary scene groups or mesh nodes.
+      const limbIds = new Set(objects.filter(n => n.name === 'Model' && n.properties[2] === 'LimbNode').map(n => String(n.properties[0])))
+      let expanded = true
+      while (expanded) {
+        expanded = false
+        for (const [child, parent] of parents) if ((boneIds.has(child) && limbIds.has(parent)) || (boneIds.has(parent) && limbIds.has(child))) {
+          if (!boneIds.has(child) || !boneIds.has(parent)) { boneIds.add(child); boneIds.add(parent); expanded = true }
+        }
+      }
+      const seed = { id: 'skin-' + skin.properties[0], meshIds: [] as string[], bones: [...boneIds] }
+      seeds.push(seed)
       if(!geometries.length)throw Error('Skin没有关联Geometry')
       for(const geometry of geometries) {
         const verts=geometry.children.find(n=>n.name==='Vertices')?.properties[0]
@@ -103,9 +122,10 @@ export function auditFbxSkinWeights(bytes: Uint8Array): SkinWeightAudit {
           for(const key of ['Transform','TransformLink']) {const a=arr(c,key);if(!a || a.length!==16 || !a.every(Number.isFinite))bindingErrors.push(key+'矩阵缺失或数值无效');else if(new Matrix4().fromArray(a).determinant()===0)bindingErrors.push(key+'矩阵不可逆')}
           for(let i=0;i<indices.length;i++) { const v=indices[i];if(!Number.isInteger(v)||v<0||v>=count){bindingErrors.push('Cluster引用越界顶点');continue}const list=values.get(v)??[];list.push({joint,weight:weights[i]});values.set(v,list) }
         }
+        seed.meshIds.push('skin-'+skin.properties[0]+'-geometry-'+geometry.properties[0])
         meshes.push(auditWeightMesh({id:'skin-'+skin.properties[0]+'-geometry-'+geometry.properties[0],source:'fbx_cluster',vertexCount:count,jointCount:clusters.length,bindingErrors:[...new Set(bindingErrors)],influences:v=>values.get(v)??null}))
       }
     }
-    return summarizeSkinWeights('fbx_cluster',meshes)
+    return summarizeSkinWeights('fbx_cluster',meshes,undefined,buildArmatureAudits(seeds, parents))
   } catch(error) { return summarizeSkinWeights('fbx_cluster',meshes,error instanceof Error?error.message:'FBX源权重读取失败') }
 }

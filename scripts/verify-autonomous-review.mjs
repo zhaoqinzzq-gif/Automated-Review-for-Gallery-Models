@@ -42,3 +42,4 @@ assert.equal(applyAutonomousScores(uncertain,probabilities).eligibilityDecision,
 assert.equal(applyAutonomousScores(damaged,probabilities).eligibilityDecision,'REJECT')
 assert.throws(()=>readAutonomousScores({retentionProbability:.8}),/缺少/)
 console.log('PASS retention probability is independent of dimension average; human review and confirmed rejection gates preserved')
+

@@ -1,7 +1,9 @@
-import { Mesh, MeshBasicMaterial, MeshStandardMaterial, NoToneMapping } from 'three'
+import { canvasJpeg } from './evidenceCanvas'
+import { Box3, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoToneMapping } from 'three'
 import type { Color, Material, Object3D, PerspectiveCamera, Scene, Texture, WebGLRenderer } from 'three'
 import { applyMaterialRenderPolicy, disableMaterialHighlights } from './diffuseMaterial'
 import { saveInspectionCamera } from './inspectionCamera'
+import { fitEvidenceClipping } from './evidenceCameraClipping'
 
 type SurfaceMaterial = Material & { map?: Texture | null; normalMap?: Texture | null; bumpMap?: Texture | null; displacementMap?: Texture | null; color?: Color; emissive?: Color; emissiveMap?: Texture | null; alphaMap?: Texture | null; vertexColors?: boolean }
 
@@ -55,6 +57,7 @@ export function createInspectionChannels(root: Object3D) {
       if (channel === 'baseColor') renderer.toneMapping = NoToneMapping
     },
     capture(scene: Scene, camera: PerspectiveCamera, renderer: WebGLRenderer) {
+      const cameraClipping = fitEvidenceClipping(camera, new Box3().setFromObject(root), root)
       const toneMapping = renderer.toneMapping
       const override = scene.overrideMaterial
       const snapshot = () => {
@@ -84,7 +87,41 @@ export function createInspectionChannels(root: Object3D) {
           setChannel('normalOnly')
           normalOnly = snapshot()
         }
-        return { detail, baseColor, geometry, normalOnly, withoutNormal, camera: saveInspectionCamera(camera), width: renderer.domElement.width, height: renderer.domElement.height, note: `同机位材质、无光照颜色、灰模${hasNormal ? '、关闭法线、灰色法线' : ''}对照。灰模与灰色法线使用相同中性材质，排除颜色、自发光、AO及高光干扰。${transparency ? '含透明材质：灰色通道保留独立透明贴图，但颜色图自带透明可能不同。' : ''}` }
+        return { detail, baseColor, geometry, normalOnly, withoutNormal, cameraClipping, camera: saveInspectionCamera(camera), width: renderer.domElement.width, height: renderer.domElement.height, note: `同机位材质、无光照颜色、灰模${hasNormal ? '、关闭法线、灰色法线' : ''}对照。灰模与灰色法线使用相同中性材质，排除颜色、自发光、AO及高光干扰。${transparency ? '含透明材质：灰色通道保留独立透明贴图，但颜色图自带透明可能不同。' : ''}` }
+      } finally { restore(); renderer.toneMapping = toneMapping; scene.overrideMaterial = override }
+    },
+    async captureAsync(scene: Scene, camera: PerspectiveCamera, renderer: WebGLRenderer) {
+      const cameraClipping = fitEvidenceClipping(camera, new Box3().setFromObject(root), root)
+      const toneMapping = renderer.toneMapping
+      const override = scene.overrideMaterial
+      const snapshot = () => {
+        renderer.render(scene, camera)
+        if (renderer.getContext().isContextLost()) throw new Error('局部通道渲染上下文丢失')
+        return canvasJpeg(renderer.domElement, 0.94)
+      }
+      const setChannel = (channel: 'baseColor' | 'withoutNormal' | 'normalOnly' | 'geometry') => {
+        scene.overrideMaterial = null
+        for (const resource of resources) resource.mesh.material = Array.isArray(resource.original) ? resource[channel] : resource[channel][0]
+      }
+      try {
+        restore()
+        scene.overrideMaterial = null
+        const detail = await snapshot()
+        setChannel('baseColor')
+        renderer.toneMapping = NoToneMapping
+        const baseColor = await snapshot()
+        renderer.toneMapping = toneMapping
+        setChannel('geometry')
+        const geometry = await snapshot()
+        let withoutNormal: string | undefined
+        let normalOnly: string | undefined
+        if (hasNormal) {
+          setChannel('withoutNormal')
+          withoutNormal = await snapshot()
+          setChannel('normalOnly')
+          normalOnly = await snapshot()
+        }
+        return { detail, baseColor, geometry, normalOnly, withoutNormal, cameraClipping, camera: saveInspectionCamera(camera), width: renderer.domElement.width, height: renderer.domElement.height, note: `同机位材质、无光照颜色、灰模${hasNormal ? '、关闭法线、灰色法线' : ''}对照。灰模与灰色法线使用相同中性材质，排除颜色、自发光、AO及高光干扰。${transparency ? '含透明材质：灰色通道保留独立透明贴图，但颜色图自带透明可能不同。' : ''}` }
       } finally { restore(); renderer.toneMapping = toneMapping; scene.overrideMaterial = override }
     },
     dispose() { restore(); for (const material of allocated) material.dispose() },

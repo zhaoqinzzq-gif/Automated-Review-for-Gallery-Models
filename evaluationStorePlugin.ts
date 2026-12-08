@@ -1,5 +1,6 @@
+import { readV2Store, readV2Record, writeV2Record, readV2Index, v2IndexPath, clearV2Store, evidenceDirectory, readLegacyEvaluationStore, migrateLegacyStore } from './evaluationFiles.ts'
 import fs from 'node:fs'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
@@ -36,68 +37,52 @@ function storePath() {
 }
 
 function storeRevision() {
-  return [storePath(), modelStorageSettingsPath(process.cwd()), path.join(gen3dModelsDir(process.cwd()), 'manifest.json')].map(file => {
+  return [v2IndexPath(gen3dDataDir(process.cwd())), storePath(), modelStorageSettingsPath(process.cwd()), path.join(gen3dModelsDir(process.cwd()), 'manifest.json')].map(file => {
     try { const info = fs.statSync(file); return info.mtimeMs + ':' + info.size } catch { return 'missing' }
   }).join('|')
 }
 
 function readStore(): EvaluationStore {
-  const filePath = storePath()
-  const recoveryPath = path.join(gen3dDataDir(process.cwd()), 'ai-evaluations.recovery.json')
-  for (const candidate of [filePath, recoveryPath]) {
-    if (!fs.existsSync(candidate)) continue
-    try {
-      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as unknown
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as EvaluationStore
-    } catch {
-      // Try the recovery snapshot when the active file was observed mid-write.
-    }
-  }
-  return {}
-}
-
-function writeStore(store: EvaluationStore) {
-  const filePath = storePath()
-  fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  const temporaryPath = `${filePath}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`
-  fs.writeFileSync(temporaryPath, `${JSON.stringify(store, null, 2)}\n`)
-  fs.renameSync(temporaryPath, filePath)
+ const dataDir=gen3dDataDir(process.cwd())
+ return readV2Store(dataDir) ?? readLegacyEvaluationStore(dataDir)
 }
 
 function clearStore() {
-  writeStore({})
-  const recoveryPath = path.join(gen3dDataDir(process.cwd()), 'ai-evaluations.recovery.json')
-  fs.writeFileSync(recoveryPath, '{}\n', 'utf8')
+ const dataDir=gen3dDataDir(process.cwd())
+ if(!readV2Index(dataDir))migrateLegacyStore(dataDir)
+ clearV2Store(dataDir)
 }
 
 export function getStoredEvaluation(fileName?: string) {
   if (!fileName) return undefined
+  const dataDir=gen3dDataDir(process.cwd());if(readV2Index(dataDir))return readV2Record(dataDir,fileName)
   return readStore()[fileName]
 }
 
 export function saveStoredEvaluation(record: StoredEvaluation) {
-  const operation = writeQueue.then(() => {
-    const evaluations = readStore()
-    const previous=evaluations[record.fileName]
-    if(previous){
-      const history=path.join(gen3dDataDir(process.cwd()),'evaluation-history',createHash('sha256').update(record.fileName).digest('hex'))
-      fs.mkdirSync(history,{recursive:true})
-      fs.writeFileSync(path.join(history,Date.now()+'-'+randomUUID()+'.json'),JSON.stringify(previous),{flag:'wx'})
-    }
-    evaluations[record.fileName] = record
-    writeStore(evaluations)
-    const recoveryPath = path.join(gen3dDataDir(process.cwd()), 'ai-evaluations.recovery.json')
-    fs.copyFileSync(storePath(), recoveryPath)
-    return Object.keys(evaluations).length
-  })
-  writeQueue = operation.then(() => undefined, () => undefined)
-  return operation
+ const operation=writeQueue.then(()=>{
+  const dataDir=gen3dDataDir(process.cwd())
+  if(!readV2Index(dataDir))migrateLegacyStore(dataDir)
+  return writeV2Record(dataDir,record)
+ })
+ writeQueue=operation.then(()=>undefined,()=>undefined)
+ return operation
 }
 
 export function evaluationStorePlugin(): Plugin {
   return {
     name: 'gallery-evaluation-store',
     configureServer(server) {
+      server.middlewares.use('/api/evidence-images', (request,response)=>{
+        if(!['GET','HEAD'].includes(request.method??'')){response.statusCode=405;response.end();return}
+        const pathname=new URL(request.url??'/', 'http://localhost').pathname
+        const match=pathname.match(/^\/([a-f0-9]{64})\.(jpg|png|webp)$/)
+        if(!match){response.statusCode=404;response.end();return}
+        const file=path.join(evidenceDirectory(gen3dDataDir(process.cwd())),match[1]+'.'+match[2]);let size:number
+        try{size=fs.statSync(file).size}catch{response.statusCode=404;response.end();return}
+        response.setHeader('Content-Type',match[2]==='jpg'?'image/jpeg':'image/'+match[2]);response.setHeader('Content-Length',size);response.setHeader('Cache-Control','private, max-age=3600');response.setHeader('X-Content-Type-Options','nosniff')
+        if(request.method==='HEAD'){response.end();return}const stream=fs.createReadStream(file);stream.on('error',()=>response.destroy());response.on('close',()=>stream.destroy());stream.pipe(response)
+      })
       server.middlewares.use('/api/evaluation-failures',async(request,response)=>{
         if(request.method!=='POST')return sendJson(response,405,{ok:false,error:'POST required'})
         try {
@@ -113,10 +98,14 @@ export function evaluationStorePlugin(): Plugin {
       })
       server.middlewares.use('/api/evaluations', async (request, response) => {
         if (request.method === 'GET') {
-          const revision = storeRevision()
-          if (request.url?.includes('revision=1')) return sendJson(response, 200, { ok: true, revision })
-          const evaluations = readStore()
-          return sendJson(response, 200, { ok: true, revision, count: Object.keys(evaluations).length, evaluations })
+          try {
+            const revision = storeRevision()
+            if (request.url?.includes('revision=1')) return sendJson(response, 200, { ok: true, revision })
+            const evaluations = readStore()
+            return sendJson(response, 200, { ok: true, revision, count: Object.keys(evaluations).length, evaluations })
+          } catch (error) {
+            return sendJson(response, 503, {ok:false,error:error instanceof Error ? error.message : '测评记录读取失败；不会按空库继续。'})
+          }
         }
         if (request.method === 'DELETE') {
           try {

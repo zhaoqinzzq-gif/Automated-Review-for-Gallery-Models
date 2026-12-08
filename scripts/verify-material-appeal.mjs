@@ -19,9 +19,9 @@ const primitive=j=>j.meshes[0].primitives[0]
 const textured=()=>{const j=make();j.materials=[{pbrMetallicRoughness:{baseColorTexture:{index:0}}}];j.images=[{uri}];j.textures=[{source:0}];Object.assign(primitive(j),{material:0});primitive(j).attributes.TEXCOORD_0=1;return j}
 function evaluation(score=.9,audit){return {appealScore:score,retentionProbability:.92,hasTexture:true,eligibilityDecision:'PASS',issues:[],issueTags:[],dimensions:[],materialEvidence:{level:'rich_effective'},materialResources:audit,autonomousReview:{status:'completed',observations:[{targetId:'whole-model',status:'completed',steps:[{frameId:'global-front',analysis:'seen quality acceptable'}]}]},policyDecision:{version:'v2',decision:'PASS',findings:[],rawScores:{appealScore:score,retentionProbability:.92,decisionConfidence:.9},context:{asset:{triangleCount:3000,textureCount:1,meshCount:1},geometry:{status:'ready',candidates:[],truncated:false}},assessment:{findingAssessments:[],coverageAssessments:[{targetId:'whole-model',state:'sufficient',observed:'external',reason:'seen'}],candidateAssessments:[],materialAssessment:{designSupported:true,reason:'old white-is-design assumption'},cumulativeDamage:{unacceptable:false,findingIds:[],reason:''}},technicalErrors:[]}}}
 
-test('appeal below .87 cannot pass; exactly .87 and above can; NaN/missing invalid',()=>{
- for(const n of [0,.5,.86,.869999999])assert.equal(classifyAsIs(evaluation(n)).decision,'REVIEW')
- for(const n of [.87,.870001,.88,.89,1])assert.equal(classifyAsIs(evaluation(n)).decision,'PASS')
+test('appeal below .90 cannot pass; exactly .90 and above can; NaN/missing invalid',()=>{
+ for(const n of [0,.5,.86,.87,.88,.89,.8999,.899999999])assert.equal(classifyAsIs(evaluation(n)).decision,'REVIEW')
+ for(const n of [.9,.900001,.91,1])assert.equal(classifyAsIs(evaluation(n)).decision,'PASS')
  for(const n of [undefined,NaN,Infinity,-1,1.1,'0.95']){const e=evaluation();e.appealScore=n;assert.equal(classifyAsIs(e).decision,'REVIEW');assert(!appealAdmission(n).eligible)}
 })
 test('resource rejection wins over appeal threshold and does not need an AI finding ID',()=>{
@@ -43,7 +43,7 @@ test('normal-only texture is auxiliary, not proof of base-color expression',()=>
  const j=make();j.materials=[{normalTexture:{index:0}}];j.images=[{uri}];j.textures=[{source:0}];primitive(j).material=0;primitive(j).attributes.TEXCOORD_0=1;const a=auditGltfResources(j);assert.equal(a.auxiliaryTextureCount,1);assert.equal(a.colorTextureCount,0);assert.equal(materialAdmission(a).action,'review')
 })
 test('bound base color with image and correct UV passes resource gate; image presence not aesthetic proof',()=>{
- const a=auditGltfResources(textured());assert.equal(a.colorTextureCount,1);assert.equal(a.texturedSurfaces,1);assert.equal(materialAdmission(a).action,'allow');assert.equal(classifyAsIs(evaluation(.87,a)).decision,'PASS')
+ const a=auditGltfResources(textured());assert.equal(a.colorTextureCount,1);assert.equal(a.texturedSurfaces,1);assert.equal(materialAdmission(a).action,'allow');assert.equal(classifyAsIs(evaluation(.9,a)).decision,'PASS')
 })
 test('declared-but-missing images, invalid buffer views and required UV loss are real defects',()=>{
  const j=textured();j.images=[];assert.equal(materialAdmission(auditGltfResources(j)).action,'reject')
@@ -65,7 +65,7 @@ test('external reference sandbox; newly restored texture invalidates no-model-ch
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'material-file-test-')),file=path.join(root,'model.gltf'),j=textured();j.images[0].uri='color.png';fs.writeFileSync(file,JSON.stringify(j));assert.equal(inspectMaterialFile(file).brokenColorSurfaces,1);fs.writeFileSync(path.join(root,'color.png'),image);assert.equal(inspectMaterialFile(file).brokenColorSurfaces,0);j.images[0].uri='../outside.png';fs.writeFileSync(file,JSON.stringify(j));assert.equal(inspectMaterialFile(file).brokenColorSurfaces,1);j.images[0].uri='https://example.com/color.png';fs.writeFileSync(file,JSON.stringify(j));assert.equal(inspectMaterialFile(file).brokenColorSurfaces,1)
 })
 test('legacy classifier also enforces inclusive appeal boundary',()=>{
- const e=evaluation(.869999);delete e.policyDecision;e.dimensions=['shape','surface','material','multiview'].map(key=>({key,value:.95}));assert.equal(applyPostScreening(e,'',true),'REVIEW');e.appealScore=.87;assert.equal(applyPostScreening(e,'',true),'PASS')
+ const e=evaluation(.899999);delete e.policyDecision;e.dimensions=['shape','surface','material','multiview'].map(key=>({key,value:.95}));assert.equal(applyPostScreening(e,'',true),'REVIEW');e.appealScore=.9;assert.equal(applyPostScreening(e,'',true),'PASS')
 })
 
 test('missing auxiliary image is an explicit resource issue, not a base-color texture',()=>{

@@ -1,3 +1,4 @@
+import { buildArmatureAudits } from './skinHealthScore.ts'
 import { Matrix4 } from 'three'
 import type { GLTFLoaderPlugin, GLTFParser } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { auditWeightMesh, summarizeSkinWeights, type SkinWeightAudit, type SkinWeightMeshAudit, type WeightInfluence } from './skinWeightAudit.ts'
@@ -10,6 +11,12 @@ export function sourceSkinAuditPlugin(onAudit: (audit: SkinWeightAudit) => void)
       const meshes: SkinWeightMeshAudit[] = []
       try {
         const json = parser.json
+        const parents = new Map<string, string>()
+        for (const [parent, node] of (json.nodes ?? []).entries()) for (const child of node.children ?? []) {
+          if (parents.has(String(child))) throw Error('节点存在多个父节点')
+          parents.set(String(child), String(parent))
+        }
+        const seeds = new Map<number, { id: string; meshIds: string[]; bones: string[] }>()
         const queue: number[] = [...(json.scenes?.[json.scene ?? 0]?.nodes ?? [])]
         const visited = new Set<number>()
         while (queue.length) {
@@ -22,6 +29,7 @@ export function sourceSkinAuditPlugin(onAudit: (audit: SkinWeightAudit) => void)
           if (node.skin === undefined || node.mesh === undefined) continue
           const skin = json.skins?.[node.skin]
           if (!skin || !Array.isArray(skin.joints)) throw Error('蒙皮节点没有可用的骨骼绑定表')
+          if (!seeds.has(node.skin)) seeds.set(node.skin, { id: 'skin-' + node.skin, meshIds: [], bones: skin.joints.map(String) })
           const bindingErrors: string[] = []
           if (!skin.joints.length || new Set(skin.joints).size !== skin.joints.length || skin.joints.some((id: number) => !Number.isInteger(id) || !json.nodes?.[id])) bindingErrors.push('骨骼列表为空、重复或引用无效节点')
           if (skin.inverseBindMatrices !== undefined) {
@@ -62,9 +70,10 @@ export function sourceSkinAuditPlugin(onAudit: (audit: SkinWeightAudit) => void)
             })
             meshAudit.extraInfluenceSetVertices = extraInfluenceSetVertices
             meshes.push(meshAudit)
+            seeds.get(node.skin)!.meshIds.push(meshAudit.id)
           }
         }
-        onAudit(summarizeSkinWeights('gltf_accessor', meshes))
+        onAudit(summarizeSkinWeights('gltf_accessor', meshes, undefined, buildArmatureAudits([...seeds.values()], parents)))
       } catch (error) {
         // Preserve loadability and report missing audit explicitly; never call it good/bad.
         onAudit(summarizeSkinWeights('gltf_accessor', meshes, error instanceof Error ? error.message : '源蒙皮数据读取失败'))

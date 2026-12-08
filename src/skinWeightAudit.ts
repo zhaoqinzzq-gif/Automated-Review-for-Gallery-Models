@@ -2,7 +2,9 @@
 export type RigInfo = { boneCount: number; boundJointCount: number; skinnedMeshCount: number; animationCount: number; clips: Array<{index: number; name: string; duration: number; tracks: number}> }
 export const skinWeightAuditVersion = '2026-10-28-source-skin-weights-v1'
 export type SkinWeightIssue = 'missing_weights' | 'invalid_joint' | 'negative_weight' | 'nonfinite_weight' | 'zero_weight_sum' | 'unnormalized_weights' | 'duplicate_joint'
+export type SkinArmatureAudit = { id: string; meshIds: string[]; boneCount: number; isolatedBoneCount: number }
 export type SkinWeightMeshAudit = {
+  unboundVertices?: number
   id: string
   source: 'gltf_accessor' | 'fbx_cluster'
   vertexCount: number
@@ -19,6 +21,7 @@ export type SkinWeightAudit = {
   version: typeof skinWeightAuditVersion
   status: 'ready' | 'not_applicable' | 'unavailable'
   source: 'gltf_accessor' | 'fbx_cluster' | 'unknown'
+  armatures?: SkinArmatureAudit[]
   meshes: SkinWeightMeshAudit[]
   vertexCount: number
   invalidVertices: number
@@ -38,7 +41,7 @@ export function auditWeightMesh(input: {
   if (!Number.isSafeInteger(input.vertexCount) || input.vertexCount < 0 || input.vertexCount > 10_000_000) throw Error('蒙皮顶点数量无效或超过本地检查预算')
   const result: SkinWeightMeshAudit = {
     id: input.id, source: input.source, vertexCount: input.vertexCount, checkedVertices: 0,
-    invalidVertices: 0, jointCount: input.jointCount, maxInfluences: 0, moreThanFourInfluenceVertices: 0,
+    invalidVertices: 0, unboundVertices: 0, jointCount: input.jointCount, maxInfluences: 0, moreThanFourInfluenceVertices: 0,
     issues: { missing_weights: 0, invalid_joint: 0, negative_weight: 0, nonfinite_weight: 0, zero_weight_sum: 0, unnormalized_weights: 0, duplicate_joint: 0 },
     bindingErrors: [...(input.bindingErrors ?? [])],
   }
@@ -63,6 +66,7 @@ export function auditWeightMesh(input: {
       const tolerance = typeof input.sumTolerance === 'function' ? input.sumTolerance(values ?? []) : input.sumTolerance ?? weightSumTolerance
       if (Math.abs(sum - 1) > tolerance) bad.add('unnormalized_weights')
     }
+    if (!activeJoints.size) result.unboundVertices!++
     result.checkedVertices++
     if (bad.size || result.bindingErrors.length) result.invalidVertices++
     for (const issue of bad) result.issues[issue]++
@@ -71,13 +75,13 @@ export function auditWeightMesh(input: {
   }
   return result
 }
-export function summarizeSkinWeights(source: SkinWeightAudit['source'], meshes: SkinWeightMeshAudit[], error?: string): SkinWeightAudit {
+export function summarizeSkinWeights(source: SkinWeightAudit['source'], meshes: SkinWeightMeshAudit[], error?: string, armatures?: SkinArmatureAudit[]): SkinWeightAudit {
   const vertexCount = meshes.reduce((sum, m) => sum + m.vertexCount, 0)
   const invalidVertices = meshes.reduce((sum, m) => sum + m.invalidVertices, 0)
   return {
     version: skinWeightAuditVersion,
     status: error ? 'unavailable' : meshes.length && vertexCount ? 'ready' : meshes.length ? 'unavailable' : 'not_applicable',
-    source, meshes, vertexCount, invalidVertices,
+    source, meshes, ...(armatures ? { armatures } : {}), vertexCount, invalidVertices,
     numericalValidity: !error && vertexCount ? (vertexCount - invalidVertices) / vertexCount : null,
     limitations: [
       '仅检查源权重数值、骨骼索引与绑定数据，不调用视觉AI，不自动修改或归一化源模型。',
@@ -106,7 +110,7 @@ export function assessSkinQuality(audit: SkinWeightAudit, minimum?: number): Ski
     score: validScore ? audit.numericalValidity : null, threshold: minimum ?? null, metric: 'numerical_validity' }
 }
 /** Apply exactly once, to the original visual classification, never to an already-downgraded value. */
-export function applySkinDowngrade(base: 'PASS' | 'REVIEW' | 'REJECT', skin: SkinQualityAssessment) {
+export function applySkinDowngrade(base: 'PASS' | 'REVIEW' | 'REJECT', skin: Pick<SkinQualityAssessment, 'status' | 'quality' | 'score' | 'threshold'> & { metric: string }) {
   const final = skin.status === 'evaluated' && skin.quality === 'bad'
     ? base === 'PASS' ? 'REVIEW' : 'REJECT' : base
   return { baseDecision: base, decision: final as 'PASS' | 'REVIEW' | 'REJECT', downgraded: final !== base, skin }

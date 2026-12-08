@@ -1,3 +1,4 @@
+import { appealWeights, legacyAppealPenaltyRules as appealPenaltyRules, type AppealScoreBreakdown, type AppealDimension } from './appealFormula.ts'
 import type { ModelInspection } from './modelAnalysis.ts'
 
 import type { ReferenceAssessment } from './referencePolicy.ts'
@@ -44,6 +45,7 @@ export interface GalleryEvaluationInput {
 }
 
 export const galleryIssueCategories = [
+  'multiview_subject_duplication',
   'component_missing',
   'component_disconnected',
   'component_floating',
@@ -128,6 +130,9 @@ export interface IntegrityGateResult {
 export type IntegrityGateResults = Record<IntegrityGateKey, IntegrityGateResult>
 
 export interface GalleryEvaluation {
+  outlineObservations?: import('./outlineObservation.ts').OutlineObservation[]
+  headAssessments?: import('./headInspection.ts').HeadAssessment[]
+  subjectComposition?: import('./subjectComposition.ts').SubjectComposition
   /** Local source-data diagnostics; not a visual AI judgment and never a score boost. */
   skinWeightAudit?: import('./skinWeightAudit.ts').SkinWeightAudit
   rig?: import('./skinWeightAudit.ts').RigInfo
@@ -145,12 +150,15 @@ export interface GalleryEvaluation {
   /** Model-estimated retention score; not a statistically calibrated probability. */
   score: number
   retentionProbability: number
+  /** Formula reports use the saved weighted five-dimension base before deductions. */
   visualScore: number
   decisionConfidence: number
   eligibilityDecision: EligibilityDecision
   integrityGates: IntegrityGateResults
   rejectionReasons: string[]
   appealScore: number
+  /** Final formula applied once on a new AI result, never on history load. */
+  appealScoreBreakdown?: AppealScoreBreakdown
   grade: 'S' | 'A' | 'B' | 'C' | 'Fail'
   gate: GalleryGate
   hasTexture: boolean
@@ -165,6 +173,11 @@ export interface GalleryEvaluation {
   showcaseProfile?: GalleryShowcaseProfile
   judgeNotes?: string[]
   metrics?: Partial<Record<GalleryMetricKey, number>>
+}
+
+/** Read the saved formula base for display; do not recompute or rewrite historical scores. */
+export function getVisualQualityScore(evaluation: Pick<GalleryEvaluation, 'visualScore' | 'appealScoreBreakdown'>): number {
+  return evaluation.appealScoreBreakdown?.weightedBase ?? evaluation.visualScore
 }
 
 export const galleryHardRejectIssueTags = [
@@ -258,7 +271,7 @@ export function evaluateIntegrityGates(input: { meshOk: boolean; textured: boole
   const structuralCategories = new Set<GalleryIssueCategory>(['component_missing', 'component_disconnected', 'component_floating', 'component_intersection', 'shape_deformation', 'proportion_failure', 'surface_breakage', 'surface_faceting', 'normal_shading_failure'])
   const textureCategories = new Set<GalleryIssueCategory>(['texture_missing', 'texture_projection_damage', 'texture_misalignment', 'texture_stretch', 'texture_blur', 'texture_seam', 'texture_placeholder', 'material_discontinuity'])
   const multiviewCategories = new Set<GalleryIssueCategory>(['view_inconsistency', 'backside_incomplete', 'component_visibility_instability', 'detail_coverage_imbalance'])
-  const semanticCategories = new Set<GalleryIssueCategory>(['feature_unreadable', 'feature_malformed', 'identity_loss'])
+  const semanticCategories = new Set<GalleryIssueCategory>(['multiview_subject_duplication','feature_unreadable', 'feature_malformed', 'identity_loss'])
   const structural = issues.filter((issue) => structuralCategories.has(issue.category) && !(
     issue.category === 'component_floating'
     && (issue.floatingIntent === 'intentional_design' || issue.expectedConnection === 'should_float')
@@ -338,38 +351,9 @@ function scoreCapForIssues(issueTags: string[]) {
 }
 
 function calculateAppealScore(dimensions: GalleryDimensionScore[], issueTags: string[], textured: boolean) {
-  const dimensionScore = dimensions.reduce((sum, dimension) => {
-    const weights: Record<string, number> = {
-      contour: 0.2,
-      shape: 0.24,
-      surface: 0.2,
-      material: 0.18,
-      multiview: 0.18,
-    }
-    return sum + dimension.value * (weights[dimension.key] ?? 0)
-  }, 0)
-  const textureBonus = textured ? 0.06 : -0.1
-  const issuePenalty =
-    (issueTags.includes('key_region_texture_damage_review') ? 0.08 : 0) +
-    (issueTags.includes('texture_projection_damage_review') ? 0.04 : 0) +
-    (issueTags.includes('texture_blur_review') ? 0.04 : 0) +
-    (issueTags.includes('texture_stretch_review') ? 0.04 : 0) +
-    (issueTags.includes('texture_seam_review') ? 0.03 : 0) +
-    (issueTags.includes('surface_faceting_review') ? 0.04 : 0) +
-    (issueTags.includes('shape_intersection_review') ? 0.04 : 0) +
-    (issueTags.includes('floating_component_review') ? 0.04 : 0) +
-    (issueTags.includes('hole_or_open_boundary_review') ? 0.04 : 0) +
-    (issueTags.includes('silhouette_fragment_review') ? 0.05 : 0) +
-    (issueTags.includes('silhouette_break_review') ? 0.05 : 0) +
-    (issueTags.includes('back_detail_drop_review') ? 0.03 : 0) +
-    (issueTags.includes('key_region_texture_damage_reject') ? 0.38 : 0) +
-    (issueTags.includes('face_blur_reject') ? 0.42 : 0) +
-    (issueTags.includes('front_large_blur_reject') ? 0.28 : 0) +
-    (issueTags.includes('missing_texture_regions_reject') ? 0.22 : 0) +
-    (issueTags.includes('normal_shading_error_reject') ? 0.18 : 0) +
-    (issueTags.includes('black_surface_reject') ? 0.16 : 0) +
-    (issueTags.includes('no_texture') ? 0.1 : 0)
-  return clampScore(dimensionScore * 0.88 + textureBonus - issuePenalty)
+  const dimensionScore = dimensions.reduce((sum, d) => sum + d.value * (appealWeights[d.key as AppealDimension] ?? 0), 0)
+  const issuePenalty = (Object.keys(appealPenaltyRules) as Array<keyof typeof appealPenaltyRules>).reduce((sum, code) => sum + (issueTags.includes(code) ? appealPenaltyRules[code].points : 0), 0)
+  return clampScore(dimensionScore * .88 + (textured ? .06 : -.1) - issuePenalty)
 }
 
 function hasTexture(inspection: ModelInspection) {

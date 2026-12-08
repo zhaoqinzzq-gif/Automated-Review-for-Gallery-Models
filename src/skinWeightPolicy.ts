@@ -1,13 +1,14 @@
+import { assessSkinHealth } from './skinHealthScore.ts'
 import { assessSkinQuality, applySkinDowngrade, summarizeSkinWeights, type SkinWeightAudit } from './skinWeightAudit.ts'
 
-export type SkinWeightPolicy = { metric: 'numerical_validity'; minimum: number; confirmed: true }
-// The earlier quality metric/threshold has not been recovered. Do not invent a production cutoff.
-// This diagnostic is numerical validity, not a validated proxy for natural deformation.
-export const activeSkinWeightPolicy: SkinWeightPolicy | undefined = undefined
+export type SkinWeightPolicy = { metric: 'numerical_validity'; minimum: number; confirmed: true } | { metric: 'skin_health_100'; minimum: 95; confirmed: true }
+// Enabled locally by owner request on 2026-10-29; previously exported demo packages remain unchanged.
+export const activeSkinWeightPolicy: SkinWeightPolicy | undefined = { metric: 'skin_health_100', minimum: 95, confirmed: true }
 export function skinDecisionFor(base: 'PASS' | 'REVIEW' | 'REJECT', audit?: SkinWeightAudit, policy = activeSkinWeightPolicy) {
-  if (policy && (policy.metric !== 'numerical_validity' || policy.confirmed !== true)) throw Error('蒙皮判定必须使用已确认的指标与阈值')
+  if (policy && (!['numerical_validity', 'skin_health_100'].includes(policy.metric) || policy.confirmed !== true)) throw Error('蒙皮判定必须使用已确认的指标与阈值')
   const source = audit ?? summarizeSkinWeights('unknown', [], '该记录没有源蒙皮检查数据')
-  const quality = assessSkinQuality(source, policy?.confirmed === true ? policy.minimum : undefined)
+  if (policy?.metric === 'skin_health_100' && policy.minimum !== 95) throw Error('四项扣分规则门槛必须为95分')
+  const quality = policy?.metric === 'skin_health_100' ? assessSkinHealth(source) : assessSkinQuality(source, policy?.confirmed === true ? policy.minimum : undefined)
   return applySkinDowngrade(base, quality)
 }
 export function skinDowngradeReason(base: 'PASS' | 'REVIEW' | 'REJECT', audit?: SkinWeightAudit) {

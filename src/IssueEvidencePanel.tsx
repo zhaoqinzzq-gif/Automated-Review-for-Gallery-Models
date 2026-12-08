@@ -1,3 +1,4 @@
+import { agentUrl } from './agentApi'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { GalleryIssueEvidence } from './galleryEvaluation'
@@ -22,13 +23,14 @@ export function IssueEvidencePanel({ issue, index, defaultExpanded = false, comp
     { key: 'overview', label: '原视角定位', source: screenshot.overview },
     { key: 'detail', label: screenshot.evidenceScope === 'global' ? '全局证据' : '材质', source: screenshot.detail },
     ...(comparisons ?? [comparison]).filter(key => key !== 'detail').map(key => ({ key, label: comparisonLabels[key], source: screenshot[key] })),
-  ].filter(item => (!compact || item.key !== 'overview') && typeof item.source === 'string' && /^data:image\/jpeg;base64,/.test(item.source))
+  ].filter(item => (!compact || item.key !== 'overview') && typeof item.source === 'string' && (/^data:image\/jpeg;base64,/.test(item.source)||/^\/api\/evidence-images\/[a-f0-9]{64}\.(jpg|png|webp)$/.test(item.source)))
+  const renderedImages=images.map(item=>({...item,source:item.source!.startsWith('/api/evidence-images/')?agentUrl(item.source!):item.source}))
   return <section className="issue-evidence-panel">
     {!compact ? <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '查看'}问题证据图</button> : null}
     {!compact ? <p>{screenshot.note}</p> : null}
     {!images.length ? <p className="issue-evidence-note">截图记录缺少可显示的图片。</p> : null}
     {expanded ? <div className="issue-evidence-grid">
-      {images.map(item => {
+      {renderedImages.map(item => {
         const canLocate = Boolean(onSelectEvidence && screenshot.camera && item.key !== 'overview')
         const selected = canLocate && selectedEvidence?.screenshot === screenshot && selectedEvidence.channel === item.key
         return <figure key={item.key}>

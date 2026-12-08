@@ -4,8 +4,8 @@ import { WorkspaceDialog } from './WorkspaceControls'
 
 const downloadBase = 'https://garden.tripolabs.com/seed/gen3d-eval-control/downloads/'
 const installers = {
-  windows: { title: 'Windows x64', version: '1.4.0', file: 'gen3d-eval-control-windows-x64-1.4.0.zip', size: '约 37.1 MB', install: 'install.cmd', login: 'login.cmd', open: 'open-demo.cmd' },
-  mac: { title: 'Mac · Apple Silicon', version: '1.4.0', file: 'gen3d-eval-control-macos-arm64-1.4.0.zip', size: '约 41 MB', install: 'install.command', login: 'login.command', open: 'open-demo.command' },
+  windows: { title: 'Windows x64', version: '1.6.0', file: 'gen3d-eval-control-windows-x64-1.6.0.zip', size: '约 39 MB', install: 'install.cmd', login: 'login.cmd', open: 'open-demo.cmd' },
+  mac: { title: 'Mac · Apple Silicon', version: '1.6.0', file: 'gen3d-eval-control-macos-arm64-1.6.0.zip', size: '约 43 MB', install: 'install.command', login: 'login.command', open: 'open-demo.command' },
 } as const
 type Platform = keyof typeof installers
 const isMacBrowser = () => typeof navigator !== 'undefined' && /Macintosh|Mac OS X/.test(navigator.userAgent) && !/iPhone|iPad|iPod/.test(navigator.userAgent)
@@ -107,7 +107,7 @@ export function ComponentDownload({ open, onOpenChange, connectionLabel, onRecon
           <li><strong>安装本地组件</strong><p>在解压后的 <code>tripo-cli</code> 中双击 <code>{installer.install}</code>，等待安装完成；成功时会输出 <code>Installed:</code> 和安装路径。{platform === 'windows' ? '窗口可能随后自动关闭，桌面会出现 Gen3D Eval Control 快捷方式。' : '桌面会出现 Gen3D Eval Control.command 入口。'}</p><p>默认安装目录：<code className="component-path">{installDirectory}</code></p></li>
           <li><strong>登录你的 Tripo 账号</strong><p>进入上一步安装后的 <code>app</code> 文件夹，双击 <code>{installer.login}</code>。按窗口提示完成登录；如提示邮箱或验证码，填写你自己的账号信息，看到登录成功提示后再继续。</p><p className="component-step-tip">{platform === 'mac' ? <>找不到文件夹：在 Finder 按 <kbd>⇧⌘G</kbd>，粘贴上面的安装目录并回车。</> : <>找不到文件夹：按 <kbd>Win+R</kbd>，粘贴上面的安装目录并回车。</>}</p><p className="component-step-tip">此登录用于读取 Tripo 项目；仅在浏览器登录 Tripo，不代表本地组件已经登录。</p></li>
           <li><strong>打开 Demo，登录 Garden</strong><p>双击桌面的 <code>{desktopEntry}</code>，或安装目录内的 <code>{installer.open}</code>。它会启动本地组件并打开 Garden 中的 Demo。按网页提示登录 Garden 内部账号，才能使用 AI 测评。</p><p className="component-step-tip">Tripo 登录用于读取模型，Garden 登录用于 AI 测评；首次使用需要分别完成。</p></li>
-          <li><strong>确认连接，再导入模型</strong><p>如果浏览器询问“访问本地网络”，选择允许。回到 Demo 点击“重新连接”或“同步”，左上角显示“已连接”后，即可导入模型并开始测评。</p></li>
+          <li><strong>确认连接，再导入模型</strong><p>如果浏览器询问“访问本地网络”，选择允许。回到 Demo 在“本地组件与帮助”中点击“重新连接”，左上角显示“已连接”后，即可导入模型并开始测评。</p></li>
         </ol>
         <p className="component-daily-use"><strong>以后怎么打开？</strong>双击桌面的 <code>{desktopEntry}</code> 即可。登录仍有效时，无需重复安装或登录。更新组件会保留已有模型和测评记录。</p>
         <details className="component-help-details" open={requested && embedded ? true : undefined}>

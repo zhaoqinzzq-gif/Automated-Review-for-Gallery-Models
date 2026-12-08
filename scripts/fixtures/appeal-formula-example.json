@@ -1,0 +1,141 @@
+{
+  "appealScore": 0.9102,
+  "appealScoreBreakdown": {
+    "version": "2026-11-03-evidence-appeal-v2",
+    "source": "evidence_formula",
+    "dimensionSource": "existing_ai_dimensions",
+    "dimensions": [
+      {
+        "key": "contour",
+        "label": "轮廓",
+        "value": 0.96,
+        "weight": 0.2,
+        "contribution": 0.192,
+        "reason": "沿用现有五维评审值，不增加第二套AI评分；固定扣分明细在下方独立列出",
+        "frameIds": [
+          "global-front"
+        ]
+      },
+      {
+        "key": "shape",
+        "label": "形体",
+        "value": 0.95,
+        "weight": 0.24,
+        "contribution": 0.228,
+        "reason": "沿用现有五维评审值，不增加第二套AI评分；固定扣分明细在下方独立列出",
+        "frameIds": [
+          "global-front"
+        ]
+      },
+      {
+        "key": "surface",
+        "label": "表面",
+        "value": 0.95,
+        "weight": 0.2,
+        "contribution": 0.19,
+        "reason": "沿用现有五维评审值，不增加第二套AI评分；固定扣分明细在下方独立列出",
+        "frameIds": [
+          "global-front"
+        ]
+      },
+      {
+        "key": "material",
+        "label": "材质",
+        "value": 0.95,
+        "weight": 0.18,
+        "contribution": 0.171,
+        "reason": "沿用现有五维评审值，不增加第二套AI评分；固定扣分明细在下方独立列出",
+        "frameIds": [
+          "global-front"
+        ]
+      },
+      {
+        "key": "multiview",
+        "label": "多视角完整度",
+        "value": 0.94,
+        "weight": 0.18,
+        "contribution": 0.1692,
+        "reason": "沿用现有五维评审值，不增加第二套AI评分；固定扣分明细在下方独立列出",
+        "frameIds": [
+          "global-front"
+        ]
+      }
+    ],
+    "evidenceFrames": [
+      {
+        "id": "global-front",
+        "targetId": "whole-model",
+        "screenshot": {
+          "status": "ready",
+          "detail": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI3MjAiIGhlaWdodD0iNDYwIj48cmVjdCB3aWR0aD0iNzIwIiBoZWlnaHQ9IjQ2MCIgZmlsbD0iIzM2MzkzZCIvPjx0ZXh0IHg9IjM2MCIgeT0iMjIwIiBmaWxsPSJ3aGl0ZSIgZm9udC1zaXplPSIyOCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+T0ZGTElORSBURVNUIEVWSURFTkNFPC90ZXh0Pjwvc3ZnPg==",
+          "note": "离线夹具：确认的贴图模糊",
+          "evidenceScope": "global",
+          "viewName": "front"
+        }
+      }
+    ],
+    "weightedBase": 0.9502,
+    "baseMultiplier": 1,
+    "scaledBase": 0.9502,
+    "colorAdjustment": {
+      "value": 0,
+      "source": "local_resource",
+      "designSupported": true,
+      "reason": "正常颜色资源不加分；有效纯色材质或顶点色不因无图片贴图扣分。资源损坏、缺失UV和未核实状态仍交由材质准入规则判断。颜色贴图 1 个；显式纯色材质表面 0 处；顶点色表面 0 处；默认无色表面 0/1 处"
+    },
+    "deductions": [
+      {
+        "code": "texture_blur_review",
+        "label": "贴图模糊",
+        "points": 0.04,
+        "findingIds": [
+          "fixture-blur"
+        ],
+        "groupIds": [
+          "one-blur"
+        ],
+        "frameIds": [
+          "global-front"
+        ],
+        "reason": "离线测试：对应原有贴图模糊固定扣分；离线夹具：轻微且已确认",
+        "source": "image_observation"
+      }
+    ],
+    "excluded": [],
+    "totalPenalty": 0.04,
+    "unclampedScore": 0.9102,
+    "finalScore": 0.9102
+  },
+  "issues": [
+    {
+      "region": "主展示面",
+      "screenshot": {
+        "status": "ready",
+        "detail": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI3MjAiIGhlaWdodD0iNDYwIj48cmVjdCB3aWR0aD0iNzIwIiBoZWlnaHQ9IjQ2MCIgZmlsbD0iIzM2MzkzZCIvPjx0ZXh0IHg9IjM2MCIgeT0iMjIwIiBmaWxsPSJ3aGl0ZSIgZm9udC1zaXplPSIyOCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+T0ZGTElORSBURVNUIEVWSURFTkNFPC90ZXh0Pjwvc3ZnPg==",
+        "note": "离线夹具：确认的贴图模糊",
+        "evidenceScope": "global",
+        "viewName": "front"
+      }
+    }
+  ],
+  "policyDecision": {
+    "findings": [
+      {
+        "findingId": "fixture-blur",
+        "targetId": "whole-model",
+        "frameId": "global-front",
+        "status": "confirmed",
+        "region": "主展示面",
+        "summary": "离线夹具：确认的贴图模糊",
+        "evidence": "离线合成数据，非真实模型质量结论",
+        "category": "texture_blur",
+        "dimension": "material",
+        "impact": "minor",
+        "comparison": "detail"
+      }
+    ]
+  },
+  "autonomousReview": {
+    "concerns": []
+  }
+}

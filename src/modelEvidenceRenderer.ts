@@ -1,3 +1,5 @@
+import { fitEvidenceClipping } from './evidenceCameraClipping'
+import { evidenceCanvas, canvasJpeg, decodeEvidenceImage } from './evidenceCanvas'
 import { materialAuditVersion } from './materialResourceAudit'
 import { auditLoadedMaterialResources } from './materialResourceLoaded'
 import { boundaryInspectionCamera } from './boundaryInspectionCamera'
@@ -71,6 +73,8 @@ export function disposeObjectResources(root: Object3D) {
       for (const value of Object.values(material)) {
         if (value && typeof value === 'object' && 'isTexture' in value && 'dispose' in value && typeof value.dispose === 'function' && !textures.has(value)) {
           textures.add(value)
+          const image = (value as { image?: { close?: () => void } }).image
+          image?.close?.()
           value.dispose()
         }
       }
@@ -115,10 +119,8 @@ export function cancelPendingPreviewRenders() {
 }
 
 function createTripoBackground(width: number, height: number) {
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const context = canvas.getContext('2d')!
+  const canvas = evidenceCanvas(width, height)
+  const context = canvas.getContext('2d')! as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
   const gradient = context.createRadialGradient(width * 0.5, height * 0.42, 0, width * 0.5, height * 0.5, Math.max(width, height) * 0.72)
   gradient.addColorStop(0, '#575A5D')
   gradient.addColorStop(0.42, '#2d3033')
@@ -198,7 +200,7 @@ export function configureRenderer(renderer: WebGLRenderer) {
 
 function getSharedRenderer(width: number, height: number) {
   if (!sharedRenderer) {
-    sharedRenderer = new WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' })
+    sharedRenderer = new WebGLRenderer({ canvas: evidenceCanvas(width, height), antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' })
     sharedRenderer.setPixelRatio(1)
     configureRenderer(sharedRenderer)
   }
@@ -284,9 +286,10 @@ async function renderModelViews(url: string, views: ModelView[], visual: Gallery
         camera.fov = view === 'focus' ? 22 : baseFov
         camera.updateProjectionMatrix()
         configureViewCamera(camera, sphere, view, width / height, visual)
+        const cameraClipping = fitEvidenceClipping(camera, box, model)
         renderer.render(scene, camera)
-        snapshots[view] = renderer.domElement.toDataURL('image/jpeg', 0.9)
-        if (saved) saved[view] = { status: 'ready', evidenceScope: 'global', viewName: view, detail: snapshots[view], camera: saveInspectionCamera(camera), width, height, modelUrl: url, lighting: 'studio', note: '全局原始视图证据，未额外取景或裁切。' }
+        snapshots[view] = await canvasJpeg(renderer.domElement, 0.9)
+        if (saved) saved[view] = { cameraClipping, status: 'ready', evidenceScope: 'global', viewName: view, detail: snapshots[view], camera: saveInspectionCamera(camera), width, height, modelUrl: url, lighting: 'studio', note: '全局原始视图证据，未额外取景或裁切。' }
       }
       return snapshots
     } finally {
@@ -321,9 +324,10 @@ export async function createModelThumbnailImage(url: string, cancelled: () => bo
       const { sphere } = centerModel(model)
       const camera = new PerspectiveCamera(32, 1, .001, Math.max(sphere.radius * 100, 100))
       frameCamera(camera, sphere, 'hero', 1)
+      fitEvidenceClipping(camera, new Box3().setFromObject(model), model)
       const renderer = getSharedRenderer(160, 160)
       renderer.render(scene, camera)
-      return renderer.domElement.toDataURL('image/jpeg', .8)
+      return await canvasJpeg(renderer.domElement, .8)
     } finally {
       disposeObjectResources(scene)
       disposeObjectResources(source)
@@ -351,19 +355,15 @@ export async function createModelPreviewImages(url: string) {
 
 async function annotatedOverview(source: string | undefined, location: IssueLocation) {
   if (!source) throw new Error('问题视角的原始截图不可用')
-  const image = new Image()
-  image.src = source
-  await image.decode()
-  const canvas = document.createElement('canvas')
-  canvas.width = image.naturalWidth
-  canvas.height = image.naturalHeight
+  const image = await decodeEvidenceImage(source)
+  const canvas = evidenceCanvas(image.width, image.height)
   const context = canvas.getContext('2d')
   if (!context) throw new Error('截图标注不可用')
   context.drawImage(image, 0, 0)
   context.strokeStyle = '#ffcc33'
   context.lineWidth = 3
   context.strokeRect(location.x * canvas.width, location.y * canvas.height, location.width * canvas.width, location.height * canvas.height)
-  return canvas.toDataURL('image/jpeg', 0.88)
+  return canvasJpeg(canvas, 0.88)
 }
 
 export async function createIssueEvidenceImages(url: string, visual: GalleryVisualType, issues: GalleryIssueEvidence[], images: Partial<Record<ModelView, string>>, mode: 'inspection' | 'defect' = 'defect'): Promise<GalleryIssueEvidence[]> {
@@ -394,7 +394,7 @@ export async function createIssueEvidenceImages(url: string, visual: GalleryVisu
             const aspect = view.width / view.height
             const renderer = getSharedRenderer(aspect >= 1 ? 1024 : Math.max(1, Math.round(1024 * aspect)), aspect >= 1 ? Math.max(1, Math.round(1024 / aspect)) : 1024)
             const restoreLights = saved.lighting === 'inspection' ? applyInspectionLighting(scene, selectedCamera, sphere.radius) : () => {}
-            try { results[index].screenshot = { ...saved, ...channels.capture(scene, selectedCamera, renderer), status: 'ready', defectBounds: undefined, crop: undefined, note: saved.note || '沿实际观察机位收紧取景，同机位通道对照。' } } finally { restoreLights() }
+            try { results[index].screenshot = { ...saved, ...await channels.captureAsync(scene, selectedCamera, renderer), status: 'ready', defectBounds: undefined, crop: undefined, note: saved.note || '沿实际观察机位收紧取景，同机位通道对照。' } } finally { restoreLights() }
             continue
           }
           const overview = await annotatedOverview(images[location.view], location)
@@ -408,7 +408,7 @@ export async function createIssueEvidenceImages(url: string, visual: GalleryVisu
           configureViewCamera(camera, sphere, location.view, 720 / 460, visual)
           camera.setViewOffset(720, 460, crop.x * 720, crop.y * 460, crop.width * 720, crop.height * 460)
           results[index].screenshot = {
-            ...channels.capture(scene, camera, renderer),
+            ...await channels.captureAsync(scene, camera, renderer),
             status: 'ready', location, crop, overview, source: 'original',
           }
         } catch (error) {
@@ -417,7 +417,7 @@ export async function createIssueEvidenceImages(url: string, visual: GalleryVisu
           scene.overrideMaterial = null
           camera.clearViewOffset()
         }
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+        await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0))
       }
       return results
     } finally {
@@ -459,7 +459,7 @@ export async function createComputedInspectionImages(url: string, visual: Galler
           const selected = boundaryInspectionCamera(surfaceIndex, target.geometryCandidate, sphere.radius)
           target.computedView = { status: selected && selected.visibleFraction >= .25 ? 'ready' : 'partial', reason: '按真实边界坐标枚举外部方向，选择可见边缘最多的机位；不按剪影空隙定位。', candidateCount: selected?.candidateCount ?? 0, sampledSurfaceCount: target.geometryAnchors?.length ?? 0, visibleFraction: selected?.visibleFraction }
           if (selected && selected.visibleFraction >= .25) {
-            target.screenshot = { ...channels.capture(scene, selected.camera, getSharedRenderer(1024, 1024)), status: 'ready', source: 'original', note: '真实开放边界坐标机位；仅判断当前可见结构，不追查隐藏内壁。' }
+            target.screenshot = { ...await channels.captureAsync(scene, selected.camera, getSharedRenderer(1024, 1024)), status: 'ready', source: 'original', note: '真实开放边界坐标机位；仅判断当前可见结构，不追查隐藏内壁。' }
           } else target.screenshot = { status: 'unlocated', note: '本地未找到足够可见的边界机位；记录后跳过专项，不追加定位请求。' }
           continue
         }
@@ -496,13 +496,13 @@ export async function createComputedInspectionImages(url: string, visual: Galler
             renderer = getSharedRenderer(1024, 1024)
             camera = cameraForLocalView(plan.selected.position, plan.target, plan.radius)
           }
-          target.screenshot = { ...channels.capture(scene, camera, renderer), status: 'ready', source: 'original', note: `程序根据目标区域表面采样并枚举 ${plan.candidateCount} 个候选方向，按可见率、遮挡和正视程度选择机位；${plan.reason}` }
+          target.screenshot = { ...await channels.captureAsync(scene, camera, renderer), status: 'ready', source: 'original', note: `程序根据目标区域表面采样并枚举 ${plan.candidateCount} 个候选方向，按可见率、遮挡和正视程度选择机位；${plan.reason}` }
         } catch (error) {
           target.computedView = { ...target.computedView, status: 'error', reason: `计算机位渲染失败：${error instanceof Error ? error.message : '未知错误'}` }
         } finally {
           sourceCamera.clearViewOffset()
         }
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+        await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0))
       }
       return results
     } finally {
@@ -527,15 +527,17 @@ export async function relightInspectionImages(url: string, screenshots: IssueScr
     const { sphere } = centerModel(model)
     const channels = createInspectionChannels(model)
     try {
-      return screenshots.map((screenshot) => {
-        if (!screenshot.camera || screenshot.status !== 'ready') return screenshot
+      const relit: IssueScreenshot[] = []
+      for (const screenshot of screenshots) {
+        if (!screenshot.camera || screenshot.status !== 'ready') { relit.push(screenshot); continue }
         const camera = restoreInspectionCamera(screenshot.camera)
         const restoreLights = applyInspectionLighting(scene, camera, sphere.radius)
         try {
           const renderer = getSharedRenderer(screenshot.width ?? 1024, screenshot.height ?? 1024)
-          return { ...screenshot, ...channels.capture(scene, camera, renderer), lighting: 'inspection' as const, modelUrl: url, note: '同机位检查照明；各通道使用相同光源，改变光照本身不是缺陷。' }
+          relit.push({ ...screenshot, ...await channels.captureAsync(scene, camera, renderer), lighting: 'inspection' as const, modelUrl: url, note: '同机位检查照明；各通道使用相同光源，改变光照本身不是缺陷。' })
         } finally { restoreLights() }
-      })
+      }
+      return relit
     } finally { channels.dispose(); background.dispose(); scene.remove(model); disposeObjectResources(model); disposeObjectResources(source) }
   }, 'high')
 }
@@ -566,12 +568,12 @@ export async function createAdjustedInspectionImages(url: string, targets: Local
             : adjustedInspectionCamera(surface, target.screenshot.camera, adjustment)
           const renderer = getSharedRenderer(1024, 1024)
           const restoreLights = target.screenshot.lighting === 'inspection' ? applyInspectionLighting(scene, camera, sphere.radius) : () => {}
-          try { target.alternateScreenshot = { ...channels.capture(scene, camera, renderer), lighting: target.screenshot.lighting, evidenceFraming: target.screenshot.evidenceFraming, regionCamera: target.screenshot.regionCamera, status: 'ready', source: 'adjusted', adjustment: { yaw: adjustment.yaw, pitch: adjustment.pitch, anchor: hit.point.toArray(), triangle: hit.triangle, mesh: hit.meshName } } } finally { restoreLights() }
+          try { target.alternateScreenshot = { ...await channels.captureAsync(scene, camera, renderer), lighting: target.screenshot.lighting, evidenceFraming: target.screenshot.evidenceFraming, regionCamera: target.screenshot.regionCamera, status: 'ready', source: 'adjusted', adjustment: { yaw: adjustment.yaw, pitch: adjustment.pitch, anchor: hit.point.toArray(), triangle: hit.triangle, mesh: hit.meshName } } } finally { restoreLights() }
           target.adjustmentNote = `已执行一次调整：${adjustment.reason}；是否看清由下一次复核确认。`
         } catch (error) {
           target.adjustmentNote = `机位调整未完成：${error instanceof Error ? error.message : '未知渲染错误'}；保留原始证据。`
         }
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+        await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0))
       }
       return results
     } finally {
@@ -614,7 +616,7 @@ export async function runLocalViewExperiment(url: string, visual: GalleryVisualT
       const surfaceIndex = await buildSurfaceIndex(model, onProgress)
       for (const target of targets.slice(0, 4)) {
         onProgress?.(`计算局部机位：${target.region}`)
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+        await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0))
         const location = normalizeIssueLocations(target.locations, evidenceViews)[0]
         if (!location || target.applicability === 'not_applicable') {
           results.push({ region: target.region, seed: target, plan: { status: 'unlocated', reason: target.applicability === 'not_applicable' ? '此候选不适用；未猜测部位。' : '没有可靠部位候选框；需要补充语义定位。', samples: [], candidateCount: 0, missedRays: 0 } })
@@ -630,15 +632,17 @@ export async function runLocalViewExperiment(url: string, visual: GalleryVisualT
           const renderer = getSharedRenderer(size.width, size.height)
           sourceCamera.setViewOffset(720, 460, crop.x * 720, crop.y * 460, crop.width * 720, crop.height * 460)
           scene.overrideMaterial = null
+          fitEvidenceClipping(sourceCamera, new Box3().setFromObject(model), model)
           renderer.render(scene, sourceCamera)
-          result.original = renderer.domElement.toDataURL('image/jpeg', 0.94)
+          result.original = await canvasJpeg(renderer.domElement, 0.94)
           const camera = plan.selectedOriginal ? sourceCamera : cameraForLocalView(plan.selected.position, plan.target, plan.radius)
           if (!plan.selectedOriginal) renderer.setSize(1024, 1024, false)
+          fitEvidenceClipping(camera, new Box3().setFromObject(model), model)
           renderer.render(scene, camera)
-          result.detail = renderer.domElement.toDataURL('image/jpeg', 0.94)
+          result.detail = await canvasJpeg(renderer.domElement, 0.94)
           scene.overrideMaterial = gray
           renderer.render(scene, camera)
-          result.geometry = renderer.domElement.toDataURL('image/jpeg', 0.92)
+          result.geometry = await canvasJpeg(renderer.domElement, 0.92)
           scene.overrideMaterial = null
           if (renderer.getContext().isContextLost()) throw new Error('局部实验渲染上下文丢失')
         }

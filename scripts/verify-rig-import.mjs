@@ -22,7 +22,7 @@ const dataRoot=path.join(output,'isolated-library-'+Date.now());await fs.mkdir(p
 const oldDataRoot=process.env.GEN3D_DATA_ROOT;process.env.GEN3D_DATA_ROOT=dataRoot
 const routes=[];tripoSyncPlugin({TRIPO_ACCOUNT_CLI:process.execPath}).configureServer({middlewares:{use(route,handler){routes.push({route,handler})}}})
 const handler=routes.find(x=>x.route==='/api/tripo/import').handler
-async function request(body){let text;const response={statusCode:200,setHeader(){},end(value){text=value}};const req={method:'POST',async *[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify(body))}};await handler(req,response);return {status:response.statusCode,...JSON.parse(text)}}
+async function request(body){let text;const response={statusCode:200,setHeader(){},end(value){text=value}};const req={method:'POST',async *[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify({animationMode:'none',...body}))}};await handler(req,response);return {status:response.statusCode,...JSON.parse(text)}}
 const list=async()=>JSON.parse(await fs.readFile(path.join(dataRoot,'models/.tripo-imports.json'),'utf8'))
 const imports=[]
 test('same project can import static, rig and animation variants, keeping earlier files/records; per-operator cache only',async()=>{

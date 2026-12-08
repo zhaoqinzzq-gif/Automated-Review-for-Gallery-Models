@@ -1,3 +1,4 @@
+import { evidenceCanvas, decodeEvidenceImage } from './evidenceCanvas'
 import { assetProfile, assessmentPolicyVersion, type PolicyContext } from './assessmentPolicy'
 import { inspectAssetForPolicy } from './modelEvidenceRenderer'
 import { agentFetch } from './agentApi'
@@ -47,18 +48,16 @@ async function validateEvidenceImages(images: Record<string, string>) {
     if (!source?.startsWith('data:image/jpeg;base64,') || source.length < 2_000) {
       throw new Error(`Evidence capture failed for ${view}: empty or invalid image`)
     }
-    const image = new Image()
-    image.src = source
-    await image.decode()
-    if (image.naturalWidth < 640 || image.naturalHeight < 400) {
+    const image = await decodeEvidenceImage(source)
+    if (image.width < 640 || image.height < 400) {
+      image.close()
       throw new Error(`Evidence capture failed for ${view}: unexpected image size`)
     }
-    const canvas = document.createElement('canvas')
-    canvas.width = 64
-    canvas.height = 40
-    const context = canvas.getContext('2d', { willReadFrequently: true })
-    if (!context) throw new Error(`Evidence capture failed for ${view}: image validation unavailable`)
+    const canvas = evidenceCanvas(64, 40)
+    const context = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null
+    if (!context) { image.close(); throw new Error(`Evidence capture failed for ${view}: image validation unavailable`) }
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
+    image.close()
     const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
     let luminanceSum = 0
     let luminanceSquareSum = 0
@@ -85,7 +84,7 @@ async function captureEvidenceWithRetry(input: AiGalleryJudgeInput, screenshots?
       return images
     } catch (error) {
       lastError = error
-      if (attempt === 0) await new Promise((resolve) => window.setTimeout(resolve, 300))
+      if (attempt === 0) await new Promise((resolve) => globalThis.setTimeout(resolve, 300))
     }
   }
   throw new Error(`Evidence capture failed after retry: ${lastError instanceof Error ? lastError.message : 'unknown render error'}`)

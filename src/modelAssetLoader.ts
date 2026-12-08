@@ -1,4 +1,4 @@
-import { Group, LoadingManager } from 'three'
+import { Group, LoadingManager, ImageBitmapLoader, Texture, Loader } from 'three'
 import { auditMaterialBytes, type MaterialResourceAudit } from './materialResourceAudit'
 import { auditLoadedMaterialResources } from './materialResourceLoaded'
 import type { Object3D, AnimationClip, SkinnedMesh } from 'three'
@@ -10,7 +10,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 
 function resourcePath(url: string) {
-  const resolved = new URL(url, window.location.href)
+  const resolved = new URL(url, globalThis.location.href)
   return resolved.href.slice(0, resolved.href.lastIndexOf('/') + 1)
 }
 
@@ -40,7 +40,7 @@ export function describeRig(root: Object3D, clips: AnimationClip[] = root.animat
 }
 
 function orientModel(model: Object3D, url: string, source: MaterialResourceAudit) {
-  const frontYaw = Number(new URL(url, window.location.href).searchParams.get('frontYaw') || 0)
+  const frontYaw = Number(new URL(url, globalThis.location.href).searchParams.get('frontYaw') || 0)
   const root = new Group()
   root.rotation.y = -(Number.isFinite(frontYaw) ? frontYaw : 0) * Math.PI / 180
   root.add(model)
@@ -50,6 +50,17 @@ function orientModel(model: Object3D, url: string, source: MaterialResourceAudit
   root.userData.materialResources = auditLoadedMaterialResources(model, source).audit
   root.updateMatrixWorld(true)
   return root
+}
+
+/** FBXLoader's default TextureLoader needs DOM images; worker textures keep the same flipY semantics. */
+class WorkerTextureLoader extends Loader<Texture<ImageBitmap>> {
+  override load(url: string, onLoad?: (texture: Texture<ImageBitmap>) => void, onProgress?: (event: ProgressEvent) => void, onError?: (error: unknown) => void): Texture<ImageBitmap> {
+    const texture = new Texture<ImageBitmap>()
+    new ImageBitmapLoader(this.manager).setPath(this.path).setRequestHeader(this.requestHeader)
+      .setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+      .load(url, image => { texture.image = image; texture.needsUpdate = true; onLoad?.(texture) }, onProgress, onError)
+    return texture
+  }
 }
 
 export async function loadModelAsset(url: string, onProgress?: (progress: number) => void) {
@@ -86,6 +97,7 @@ export async function loadModelAsset(url: string, onProgress?: (progress: number
   const asciiFbx = /(?:^; FBX|FBXHeaderExtension\s*:)/m.test(new TextDecoder().decode(new Uint8Array(data, 0, Math.min(2048, data.byteLength))))
   if (header.startsWith('Kaydara FBX Binary') || asciiFbx) {
     const manager = new LoadingManager()
+    if (typeof document === 'undefined') manager.addHandler(/\.(?:png|jpe?g|webp|bmp|gif)$/i, new WorkerTextureLoader(manager))
     let pendingTextures = 0
     let loadedTextures = 0
     let resolveTextures: (() => void) | undefined
@@ -102,6 +114,11 @@ export async function loadModelAsset(url: string, onProgress?: (progress: number
       if (loadedTextures >= pendingTextures) resolveTextures?.()
     }
     const skinWeightAudit = auditFbxSkinWeights(new Uint8Array(data))
+    // Three's FBX parser references only window.URL and viewport size; no DOM emulation.
+    // Each worker has an isolated global scope, so this compatibility adapter cannot affect the viewer.
+    if (typeof document === 'undefined' && typeof window === 'undefined') {
+      Object.defineProperty(globalThis, 'window', { value: { URL: globalThis.URL, innerWidth: 720, innerHeight: 460 }, configurable: true })
+    }
     const model = new FBXLoader(manager).parse(data, resourcePath(url))
     model.userData.skinWeightAudit = skinWeightAudit
     if (pendingTextures > loadedTextures) await texturesReady

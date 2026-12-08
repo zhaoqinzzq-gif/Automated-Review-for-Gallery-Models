@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "start": "node garden-server.mjs",
     "agent": "node local-agent/server.mjs",
-    "build:agent": "node scripts/build-agent.mjs"
+    "build:agent": "node scripts/build-agent.mjs",
+    "test:rules": "node --test scripts/verify-evidence-appeal.mjs scripts/verify-appeal-tiers.mjs scripts/verify-hard-appeal.mjs scripts/verify-visual-base.mjs scripts/verify-outline-observation.mjs scripts/verify-subject-composition.mjs scripts/verify-skin-health.mjs scripts/verify-material-appeal.mjs scripts/verify-rig-import.mjs"
   },
   "dependencies": {
     "react": "^19.2.8",

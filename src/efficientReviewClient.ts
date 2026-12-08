@@ -1,3 +1,4 @@
+import { mergeOutlineObservations, type OutlineObservation } from './outlineObservation.ts'
 import type { InspectionFrame, ObservationTrace } from './autonomousReview.ts'
 import type { LocalInspectionEvidence, CameraAdjustment } from './localInspection.ts'
 import type { IssueScreenshot } from './issueEvidence.ts'
@@ -5,6 +6,7 @@ import type { VisibilityStep } from './visibilityReview.ts'
 import { efficientVisibility, mergeFindings, parseEfficientObservation, selectEfficientFrames, type CoveredPart, type EfficientHistory, type RecordedFinding } from './efficientReview.ts'
 
 type ReviewOptions = {
+  outlineObservations?: OutlineObservation[]
   request: (body: Record<string, unknown>) => Promise<{ result: unknown }>
   move: (target: LocalInspectionEvidence, adjustment: CameraAdjustment) => Promise<IssueScreenshot>
   relight: (screenshot: IssueScreenshot) => Promise<IssueScreenshot>
@@ -13,6 +15,7 @@ type ReviewOptions = {
   maxRequests?: number
 }
 export async function inspectEfficientRegions(targets: LocalInspectionEvidence[], options: ReviewOptions) {
+  let outlineObservations:OutlineObservation[]=[]
   const allFrames: InspectionFrame[] = []
   const allFindings: RecordedFinding[] = []
   const traces: ObservationTrace[] = []
@@ -46,8 +49,9 @@ export async function inspectEfficientRegions(targets: LocalInspectionEvidence[]
         const remaining = Math.max(0, Math.min(rounds - 1 - round, totalMoves, maxRequests - requestsUsed - 1 - reserve))
         const inputs = selectEfficientFrames(frames, coverage, findings)
         requestsUsed++
-        const payload = await options.request({ stage: 'efficient_observe', target: { id: target.id, kind: target.kind, region: target.region, geometryCandidateId: target.geometryCandidateId, geometry: target.geometryCandidate }, frames: inputs, history, coverage, findings, remaining, computedView: target.computedView, visibilityContext: target.visibilityReview, hasRelit })
+        const payload = await options.request({ stage: 'efficient_observe', outlineObservations:mergeOutlineObservations(options.outlineObservations??[],outlineObservations), target: { id: target.id, kind: target.kind, region: target.region, headAssessment: target.headAssessment, geometryCandidateId: target.geometryCandidateId, geometry: target.geometryCandidate }, frames: inputs, history, coverage, findings, remaining, computedView: target.computedView, visibilityContext: target.visibilityReview, hasRelit })
         const result = parseEfficientObservation(payload.result, inputs, remaining, target.id, target.kind, coverage, findings, history)
+        outlineObservations=mergeOutlineObservations(outlineObservations,result.outlineObservations)
         findings = mergeFindings(findings, result.findings, result.retractions)
         coverage = result.coverage
         stopReason = result.stopReason
@@ -101,5 +105,6 @@ export async function inspectEfficientRegions(targets: LocalInspectionEvidence[]
     if (target.visibilityReview) combinedVisibility.steps = [...target.visibilityReview.steps, ...visibilitySteps]
     local.push({ ...target, screenshot: selected, visibilityReview: combinedVisibility })
   }
-  return { local, frames: allFrames, findings: allFindings, traces }
+  return { local, frames: allFrames, findings: allFindings, traces, outlineObservations }
 }
+

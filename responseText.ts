@@ -9,3 +9,4 @@ export function responseText(payload: { status?: string; incomplete_details?: { 
   if (unique.length > 1) throw new Error('AI 返回多个不同的最终结果，未拼接成无效 JSON')
   throw new Error('AI 未返回可用的最终文本')
 }
+

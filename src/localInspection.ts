@@ -6,6 +6,7 @@ import { reviewHypothesesSchema, hypothesisResultsSchema, validateHypotheses, va
 import type { VisibilityReview } from './visibilityReview.ts'
 
 export interface InspectionTarget {
+  headAssessment?: import('./headInspection.ts').HeadAssessment
   geometryCandidateId?: string
   geometryAnchors?: number[][]
   geometryCandidate?: import('./geometryPrecheck.ts').GeometryCandidate

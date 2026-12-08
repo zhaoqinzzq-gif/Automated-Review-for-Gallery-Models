@@ -40,7 +40,7 @@ async function proxyResponses(req, res) {
   res.once('close', cancel)
   try {
     // Preserve vision inputs, strict JSON schemas, reasoning and max_output_tokens.
-    const upstream = await fetch(proxyUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-comet-path': '/responses', Authorization: 'Bearer ' + accessToken }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(100000)]) })
+    const upstream = await fetch(proxyUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-comet-path': '/responses', Authorization: 'Bearer ' + accessToken }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(125000)]) })
     const payload = await upstream.json()
     if (!upstream.ok) return sendJson(res, upstream.status, { error: payload.error || { message: 'AI service failed' } })
     return sendJson(res, 200, payload)
@@ -58,7 +58,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET,HEAD,POST,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Gen3D-Proxy-Token, X-Model-Storage-Client, X-Model-Storage-Token', 'Access-Control-Max-Age': '600' }); return res.end() }
     let pathname = decodeURIComponent(new URL(req.url || '/', `http://127.0.0.1:${port}`).pathname)
     if (pathname.startsWith('/seed/gen3d-eval-control/')) pathname = pathname.slice('/seed/gen3d-eval-control'.length)
-    if (pathname === '/health' || pathname === '/api/health') return sendJson(res, 200, { ok: true, service: 'gen3d-local-agent', version: '1.4.0', aiProxyUrl: proxyUrl, aiProxyAuth: 'garden-login', protocolVersion: 3, capabilities: ['models', 'tripo', 'evaluation', 'view-calibration', 'bounded-review-v1', 'material-audit-v1', 'native-responses-v1', 'model-storage-v1', 'material-appeal-v4.2'] })
+    if (pathname === '/health' || pathname === '/api/health') return sendJson(res, 200, { ok: true, service: 'gen3d-local-agent', version: '1.6.0', aiProxyUrl: proxyUrl, aiProxyAuth: 'garden-login', protocolVersion: 3, capabilities: ['models', 'tripo', 'evaluation', 'view-calibration', 'bounded-review-v1', 'material-audit-v1', 'native-responses-v1', 'model-storage-v1', 'material-appeal-v4.2', 'animation-import-v1', 'evidence-appeal-v6'] })
     if (pathname === '/api/agent/shutdown') {
       if (req.method !== 'POST' || req.headers.origin || req.headers['x-agent-stop'] !== stopToken) return sendJson(res, 403, { error: 'Forbidden' })
       sendJson(res, 200, { ok: true }); setTimeout(shutdown, 50); return

@@ -196,3 +196,12 @@
 .storage-progress { display:grid; gap:9px; margin:18px 0; font-size:12px; }.storage-progress progress { width:100%; accent-color:var(--workspace-accent); }.storage-progress span,.storage-progress p { color:var(--workspace-muted); margin:0; }
 .import-storage-location { display:flex; align-items:center; gap:12px; padding:10px 0; }.import-storage-location span { flex:1; color:var(--workspace-muted); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.workspace-app .import-storage-location button { background:transparent; font-size:11px; flex-shrink:0; color:var(--workspace-secondary); }
 @media(max-width:760px){.storage-path-input { flex-wrap:wrap; }.storage-path-input input { flex-basis:100%; }.import-storage-location { flex-wrap:wrap; }.import-storage-location span { flex-basis:100%; white-space:normal; overflow-wrap:anywhere; }}
+
+/* Keep the empty-category disclosure compact at the left edge of the filters. */
+.workspace-app .workspace-filters .workspace-filter-reveal { flex:0 0 20px; width:20px; padding:4px 0; display:inline-flex; align-items:center; justify-content:center; background:transparent; }
+.workspace-app .workspace-filters .workspace-filter-reveal:hover { color:var(--workspace-accent,#b58d00); background:var(--workspace-raised,#f4f7f8); }
+.workspace-app .workspace-filters .workspace-filter-reveal:focus-visible { outline:2px solid var(--workspace-accent,#b58d00); outline-offset:2px; }
+
+
+.workspace-task-scope { margin:8px 16px; padding:12px; border:1px solid var(--workspace-line); border-radius:8px; }
+.workspace-task-scope label { display:block; }.workspace-task-scope textarea { display:block; width:100%; height:100px; margin-top:8px; }.workspace-task-scope p { font-size:12px; color:var(--workspace-secondary); }

@@ -23,3 +23,4 @@ for(const saved of records){
 }
 assert.throws(()=>adjustedRegionCamera({firstHit(){return undefined}},base,base,{yaw:20,pitch:0,zoom:1,focusX:.5,focusY:.5,reason:'missing target'}),/未命中/)
 console.log('PASS region corners remain in frame across crop projections, scales, off-center focus and repeated moves; no narrowing, no mutated source, no invented target')
+

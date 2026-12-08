@@ -7,7 +7,7 @@ import { galleryRulesVersion } from './referencePolicy.ts'
 export type InspectionFrame = { id: string; targetId: string; screenshot: IssueScreenshot }
 export type OpenObservation = { analysis: string; nextView?: CameraAdjustment & { sourceFrame: string } }
 export type ObservationTrace = { coverage?: unknown[]; qualityChecks?: unknown[]; targetId: string; region: string; status: 'completed' | 'error'; steps: Array<OpenObservation & { frameId: string; executionError?: string }> ; error?: string }
-export type OpenFinding = { findingId?: string; status: 'confirmed' | 'uncertain'; targetId: string; frameId: string; region: string; summary: string; evidence: string; category: GalleryIssueEvidence['category']; dimension: 'contour' | 'shape' | 'surface' | 'material' | 'multiview'; impact: 'minor' | 'moderate' | 'major'; comparison: NonNullable<IssueScreenshot['comparison']>; bounds?: ImageBounds }
+export type OpenFinding = { outlineGroupId?: string; subjectComposition?: import('./subjectComposition.ts').SubjectComposition; findingId?: string; status: 'confirmed' | 'uncertain'; targetId: string; frameId: string; region: string; summary: string; evidence: string; category: GalleryIssueEvidence['category']; dimension: 'contour' | 'shape' | 'surface' | 'material' | 'multiview'; impact: 'minor' | 'moderate' | 'major'; comparison: NonNullable<IssueScreenshot['comparison']>; bounds?: ImageBounds }
 export type OpenReviewResult = { summary: string; designIntent: string; materialStyle: 'detailed' | 'simplified' | 'uncertain'; dimensions: Record<OpenFinding['dimension'], number>; findings: OpenFinding[] }
 export type AutonomousReview = { status: 'completed' | 'partial'; strategy?: 'focused' | 'efficient'; omittedRegions?: string[]; message: string; observations: ObservationTrace[]; concerns: Array<{ id: string; region: string; summary: string; screenshot?: IssueScreenshot }> }
 
@@ -106,3 +106,4 @@ export function toGalleryEvaluation(result: OpenReviewResult, frames: Inspection
     dimensions, issues, issueTags: [], issueSummary: result.summary, rejectionReasons: major.map((finding) => finding.summary), integrityGates: { mesh: gate('mesh'), texture: gate('texture'), semantic: gate('semantic'), multiview: gate('multiview') }, animationCompatibility: 'not_applicable', animationNote: '本轮仅做静态外观观察。',
   }
 }
+

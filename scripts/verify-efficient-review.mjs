@@ -66,3 +66,4 @@ for(const kind of ['face','other']) {
  assert.equal(anchored[0].id,stopped.frames[0].id)
 }
 console.log('PASS first-round completion, coverage, immediate findings, face/non-face zoom rejection without extra request, original region anchoring, error preservation and bounded local fallback')
+

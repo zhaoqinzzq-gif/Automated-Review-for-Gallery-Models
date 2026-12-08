@@ -15,3 +15,12 @@ export function applyAutonomousScores(evaluation: GalleryEvaluation, scores: Aut
   const retentionProbability = decision === 'INVALID' ? 0 : decision === 'REJECT' ? Math.min(scores.retentionProbability, .29) : decision === 'REVIEW' ? Math.min(scores.retentionProbability, .69) : scores.retentionProbability
   return { ...evaluation, integrityGates, retentionProbability, score: retentionProbability, appealScore: scores.appealScore, decisionConfidence: scores.decisionConfidence, eligibilityDecision: decision, gate: gateForDecision(decision, retentionProbability), grade: decision === 'REJECT' || decision === 'INVALID' ? 'Fail' : decision === 'REVIEW' ? 'C' : retentionProbability >= .87 ? 'S' : retentionProbability >= .8 ? 'A' : 'B' }
 }
+
+
+/** Formula-based review needs the old five dimensions and findings, but no AI appeal estimate. */
+export const observationScoreProperties = Object.fromEntries(['retentionProbability','decisionConfidence'].map(key=>[key,{type:'number',minimum:0,maximum:1}]))
+export function readObservationScores(value: unknown): Pick<AutonomousScores,'retentionProbability'|'decisionConfidence'> {
+  const raw=value as Record<string,unknown>
+  for(const key of Object.keys(observationScoreProperties)) if(typeof raw?.[key]!=='number'||!Number.isFinite(raw[key])||(raw[key] as number)<0||(raw[key] as number)>1)throw Error('缺少有效的保留概率或判断置信度')
+  return {retentionProbability:raw.retentionProbability as number,decisionConfidence:raw.decisionConfidence as number}
+}

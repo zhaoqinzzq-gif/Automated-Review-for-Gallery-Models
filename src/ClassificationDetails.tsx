@@ -12,7 +12,7 @@ export function ClassificationDetails({ classification }: { classification: AsIs
     {c.materialResources ? <p>文件定义的图片 {c.materialResources.imageCount} 个 · 颜色贴图 {c.materialResources.colorTextureCount} 个 · 辅助贴图 {c.materialResources.auxiliaryTextureCount} 个 · 未绑定纹理 {c.materialResources.unboundTextureCount} 个</p> : null}
     <ul>{c.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
     {c.findings.length > 0 ? <>
-      <b>按原样接受度处理观察项</b>
+      <b>按原样接受度处理观察项</b><p>“原样可接受”不代表没有问题或免扣分。已确认瑕疵的固定扣分请查看评分详情。</p>
       <ul>{c.findings.map((f, index) => <li key={`${f.findingId}-${index}`}>
         <strong>{f.region} · {acceptabilityLabels[f.acceptability]}</strong> — {f.summary}<br />
         {f.reason}<br /><small>存在置信度：{f.confidence === null ? '未知' : f.confidence.toFixed(2)}（不代表严重程度） · 依据：{f.findingId} / {f.frameId || '无有效机位'}</small>

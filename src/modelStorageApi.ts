@@ -10,9 +10,9 @@ export async function modelStorageRequest<T>(endpoint:string,body?:unknown,timeo
     if(!response.ok)throw Error('无法连接本地存储设置。')
     const data=await response.json();if(!data.ok||typeof data.token!=='string')throw new StorageUnavailableError('当前组件未提供存储设置。')
     return data.token as string
-  }).catch(error=>{session=undefined;throw error})
+  }).catch(error=>{session=undefined;if(error?.name==='TimeoutError')throw Error('获取本地模型存储会话超时（5秒）；尚未启动拍照或 AI 审核。');throw error})
   const key=await session
-  const response=await agentFetch('/api/model-storage/'+endpoint,{method:body===undefined?'GET':'POST',cache:'no-store',signal:AbortSignal.timeout(timeout),headers:{'X-Model-Storage-Client':'browser','X-Model-Storage-Token':key,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)})
+  const response=await agentFetch('/api/model-storage/'+endpoint,{method:body===undefined?'GET':'POST',cache:'no-store',signal:AbortSignal.timeout(timeout),headers:{'X-Model-Storage-Client':'browser','X-Model-Storage-Token':key,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)}).catch(error=>{if(error?.name==='TimeoutError')throw Error('本地模型存储请求超时（'+endpoint+'，'+timeout/1000+'秒）；不是 LLM 返回超时。');throw error})
   if(response.status===403){session=undefined;if(!retried&&(body===undefined||endpoint==='lease'))return modelStorageRequest<T>(endpoint,body,timeout,true)}
   const data=await response.json()
   if(!response.ok||!data.ok)throw Error(data.error||'模型目录操作失败，请重试。')

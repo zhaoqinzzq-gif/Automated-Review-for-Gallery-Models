@@ -56,3 +56,4 @@ export function adjustedRegionCamera(index: SurfaceIndex, saved: InspectionCamer
   if (blocked && blocked.point.distanceTo(result.hit.point) < probeDistance * .998) throw new Error('保留完整部位的新机位受遮挡，不穿过模型强行拍摄')
   return result
 }
+

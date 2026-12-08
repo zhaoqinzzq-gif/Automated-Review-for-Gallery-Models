@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 import { providerConfig } from './garden-provider.mjs'
 
-const serviceVersion = '1.4.0'
+const serviceVersion = '1.6.0'
 const port = Number(process.env.PORT || 8000)
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'dist')
 const prefix = '/seed/gen3d-eval-control'

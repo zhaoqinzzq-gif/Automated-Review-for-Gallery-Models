@@ -107,3 +107,4 @@ export async function finishAutonomousReview(input: AiGalleryJudgeInput, images:
   for (const entry of [...evaluation.issues, ...evaluation.autonomousReview!.concerns]) if (entry.screenshot) entry.screenshot.modelUrl = input.modelUrl
   return { evaluation, model: concluded.model }
 }
+

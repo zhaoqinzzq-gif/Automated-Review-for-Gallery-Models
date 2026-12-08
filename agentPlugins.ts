@@ -1,3 +1,4 @@
+import { inferModelVisual } from './src/inferModelVisual.ts'
 import { modelStorageSettingsPlugin, modelStorageFilesPlugin, guardModelStorage } from './modelStoragePlugin.ts'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -125,14 +126,7 @@ function gateForDecision(decision: 'PASS' | 'REVIEW' | 'REJECT' | 'INVALID', ret
   return retentionProbability >= 0.87 ? 'GALLERY_FEATURED' : 'GALLERY_CANDIDATE'
 }
 
-function inferVisual(fileName: string) {
-  const words = ` ${toPrompt(fileName).toLowerCase()} `
-  if (/\b(motorcycle|motorbike|vehicle|car|truck|pickup|rover|tank|aircraft|airplane|helicopter|ship|boat|train|bus)\b/.test(words)) return 'vehicle'
-  if (/\b(anime|girl|boy|woman|man|female|male|human|humanoid|character|warrior|knight|orc|slayer|stormtrooper|soldier|samurai|ninja|witch|mage|attendant|dancer|princess|superhero|batman|fireman|cowgirl|mascot|bust|face)\b/.test(words)) return 'character'
-  if (/\b(mecha|gundam|robot|weapon|gun|rifle|sword|dagger|sci-fi|industrial|machine|door|gate|armor|helmet)\b/.test(words)) return 'hard-surface'
-  if (/\b(mushroom|creature|crab|rose|chicken|angel|statue|sculpture|figurine|animal|panda|fox|dog|bear|rabbit|monkey|cat|whale|fish|shiva)\b/.test(words)) return 'organic'
-  return 'prop'
-}
+const inferVisual = inferModelVisual
 
 function toPrompt(fileName: string) {
   return path.basename(fileName, path.extname(fileName)).replace(/[+_-]+/g, ' ').replace(/\s+/g, ' ').trim()
@@ -147,10 +141,18 @@ type LocalModelMetadata = { requiresRigInspection?: boolean; meshCount?: number;
 function inspectGlb(filePath: string): LocalModelMetadata {
   if (path.extname(filePath).toLowerCase() !== '.glb') return {}
   try {
-    const buffer = fs.readFileSync(filePath)
-    if (buffer.length < 20 || buffer.toString('ascii', 0, 4) !== 'glTF') return {}
-    const jsonChunkLength = buffer.readUInt32LE(12)
-    const json = JSON.parse(buffer.toString('utf8', 20, 20 + jsonChunkLength).trimEnd()) as {
+    // Read metadata without loading every model's geometry and textures on each list refresh.
+    const fd = fs.openSync(filePath, 'r')
+    let jsonBytes: Buffer
+    try {
+      const header = Buffer.alloc(20)
+      if (fs.readSync(fd, header, 0, 20, 0) !== 20 || header.toString('ascii', 0, 4) !== 'glTF' || header.readUInt32LE(16) !== 0x4e4f534a) return {}
+      const jsonChunkLength = header.readUInt32LE(12)
+      if (jsonChunkLength > fs.fstatSync(fd).size - 20) return {}
+      jsonBytes = Buffer.alloc(jsonChunkLength)
+      if (fs.readSync(fd, jsonBytes, 0, jsonChunkLength, 20) !== jsonChunkLength) return {}
+    } finally { fs.closeSync(fd) }
+    const json = JSON.parse(jsonBytes.toString('utf8').trimEnd()) as {
       skins?: unknown[]
       animations?: unknown[]
       accessors?: Array<{ count?: number }>

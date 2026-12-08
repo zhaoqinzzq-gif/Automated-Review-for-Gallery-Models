@@ -9,6 +9,7 @@ export interface IssueLocation {
 }
 
 export interface IssueScreenshot {
+  cameraClipping?: import('./evidenceCameraClipping.ts').EvidenceClipping
   evidenceFraming?: 'region'
   regionCamera?: InspectionCamera
   evidenceScope?: 'global' | 'local'

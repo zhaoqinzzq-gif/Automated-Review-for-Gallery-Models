@@ -10,3 +10,4 @@ export function applyInspectionLighting(scene: Scene, camera: PerspectiveCamera,
   scene.add(ambient, key)
   return () => { scene.remove(ambient, key); for (const item of existing) item.light.visible = item.visible; ambient.dispose(); key.dispose() }
 }
+

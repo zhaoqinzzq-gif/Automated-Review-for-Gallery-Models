@@ -22,6 +22,6 @@ export function inspectMaterialFile(file:string,allowedRoot=path.dirname(file)):
   })
   // External textures can change without the model changing; do not cache them.
   if(!hasExternal)cache.set(file,{stamp,audit})
-  if(cache.size>256)cache.delete(cache.keys().next().value!)
+  if(cache.size>2048)cache.delete(cache.keys().next().value!)
   return audit
 }

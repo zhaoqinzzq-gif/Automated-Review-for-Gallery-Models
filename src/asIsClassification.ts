@@ -1,3 +1,4 @@
+import { isConfirmedSubjectDuplication, subjectDuplicationCategory } from './subjectComposition.ts'
 import { appealAdmission, type AppealAdmission } from './admissionPolicy.ts'
 import { materialAdmission, type MaterialAdmission, type MaterialResourceAudit } from './materialResourceAudit.ts'
 import type { GalleryEvaluation, GalleryIssueCategory } from './galleryEvaluation.ts'
@@ -5,7 +6,7 @@ import type { CandidateAssessment, FindingAssessment, PolicyDecision } from './a
 import type { OpenFinding } from './autonomousReview.ts'
 
 /** Classification is derived from saved evidence; raw AI reports are never rewritten. */
-export const asIsRulesVersion = '2026-10-22-material-appeal-v4.2'
+export const asIsRulesVersion = '2026-11-05-subject-composition-v4.3'
 export type AsIsDecision = 'PASS' | 'REVIEW' | 'REJECT'
 export type Acceptability = 'acceptable' | 'borderline' | 'unacceptable' | 'unresolved' | 'not_observed'
 export const asIsDecisionLabels: Record<AsIsDecision, string> = {
@@ -51,7 +52,7 @@ export type AsIsClassification = {
 }
 
 const structuralDamage = new Set<GalleryIssueCategory>([
-  'component_missing', 'component_disconnected', 'surface_breakage', 'identity_loss',
+  'component_missing', 'component_disconnected', 'surface_breakage', 'identity_loss', 'multiview_subject_duplication',
 ])
 // These categories describe actual asset damage rather than mere reference fidelity.
 // Legacy material_discontinuity can mean only a different reference colour, so a
@@ -87,6 +88,37 @@ function hasObservation(finding: OpenFinding, evaluation: GalleryEvaluation) {
   return Boolean(knownFrame && target?.screenshot?.status === 'ready' && hasText(target.screenshot.detail))
 }
 
+/** Same cumulative-damage guard for classification and fixed deductions. IDs must already have valid evidence. */
+export function confirmedCumulativeRejection(assessment:import('./assessmentPolicy.ts').DecisionAssessment, originals:OpenFinding[], eligibleIds:Set<string>):{findingIds:string[];groupIds:string[];reason:string}|null {
+  const c=assessment.cumulativeDamage
+  if(!c?.unacceptable||!hasText(c.reason)||!Array.isArray(c.findingIds)||new Set(c.findingIds).size!==c.findingIds.length)return null
+  const rows=c.findingIds.map(id=>({f:originals.find(f=>f.findingId===id),a:assessment.findingAssessments.find(a=>a.findingId===id)}))
+  if(rows.some(({f,a})=>!f||!a||!eligibleIds.has(f.findingId!)||f.status!=='confirmed'||f.impact==='minor'||!visibleDamage.has(f.category)||a.disposition!=='defect'||a.display==='extreme_closeup'||a.impact==='cosmetic'||a.confidence<.8||!isConfidence(a.confidence)||assessment.assessmentConflicts?.some(c=>c.findingId===f.findingId)))return null
+  const groups=[...new Set(rows.map(({a})=>a!.groupId))]
+  return groups.length>=2?{findingIds:[...c.findingIds],groupIds:groups,reason:c.reason}:null
+}
+
+/** Shared by final classification and scoring. Call only after validating the actual evidence frame. */
+export function confirmedDamageRejection(f:OpenFinding,a:FindingAssessment):{code:string;reason:string}|null {
+  if(f.status!=='confirmed'||a.disposition!=='defect'||a.confidence<.8||!isConfidence(a.confidence)||a.display==='extreme_closeup')return null
+  if(!['minor','moderate','major'].includes(f.impact)||!['presentation','key_detail'].includes(a.display)||!['critical','secondary'].includes(a.importance))return null
+  if(f.category===subjectDuplicationCategory)return isConfirmedSubjectDuplication(f.subjectComposition) ? rejection('multiview_subject_duplication_reject','至少两个真实模型视角确认同一主体被按多视图设定图布局重复生成，按资产组成规则拒绝。') : null
+  if(f.outlineGroupId&&a.impact!=='unacceptable')return null // confirmed outline uses severe scoring, not automatic hard rejection
+  if (a.impact === 'unacceptable' && f.category !== 'design_intent_uncertain') {
+    return rejection('explicit_unacceptable', '正常展示或必要近景已有高置信度不可接受损伤证据；不考虑将来修复的可能。')
+  }
+  if (visibleDamage.has(f.category) && f.impact === 'major') {
+    return rejection('major_visible_damage', '已确认严重的结构或外观损伤，且不是极端放大伪差，超出原样接受范围。')
+  }
+  if (visibleDamage.has(f.category) && f.impact === 'moderate') {
+    if (a.display === 'presentation') return rejection('presentation_damage', '正常成品展示中已确认中度实际损伤；仍能识别或可以修复不再作为保留理由。')
+    if (a.importance === 'critical') return rejection('critical_detail_damage', '必要关键部位近景中已确认中度实际损伤，超出原样接受范围；不要求整件模型完全失去识别。')
+  }
+
+  return null
+}
+const rejection=(code:string,reason:string)=>({code,reason})
+
 function classifyFinding(a: FindingAssessment, f: OpenFinding | undefined, evaluation: GalleryEvaluation, lowPoly: boolean): AsIsFinding {
   const evidenceValid = Boolean(f && hasObservation(f, evaluation))
   const base = {
@@ -99,6 +131,9 @@ function classifyFinding(a: FindingAssessment, f: OpenFinding | undefined, evalu
   if (!f || !evidenceValid || !hasText(a.groupId) || !hasText(a.reason) || !isConfidence(a.confidence)) {
     return result('unresolved', 'invalid_finding_evidence', '缺少可追溯的有效观察或影响字段，不能据此确认缺陷或放行。')
   }
+  if(f.category===subjectDuplicationCategory&&!isConfirmedSubjectDuplication(f.subjectComposition))return result('unresolved','subject_composition_unverified','主体重复尚未满足真实模型视角及结构化事实的确认条件。')
+  const conflict=evaluation.policyDecision?.assessment.assessmentConflicts?.find(c=>c.findingId===a.findingId)
+  if (conflict) return result('unresolved','assessment_conflict',conflict.message)
   if (f.status !== 'confirmed' || a.disposition === 'unresolved') {
     return result('unresolved', 'unconfirmed_finding', '原始证据仍未确认异常性质；不把疑似开口、遮挡或取景失败升级为缺陷。')
   }
@@ -121,16 +156,8 @@ function classifyFinding(a: FindingAssessment, f: OpenFinding | undefined, evalu
   }
   if (a.disposition !== 'defect') return result('borderline', 'inconsistent_assessment', '原始影响判断不一致，现有结构化证据不足以确定接受程度。')
   if (a.display === 'extreme_closeup') return result('borderline', 'display_scale_unverified', '只在极端放大尺度记录到异常，尚不足以据此拒绝正常展示。')
-  if (a.impact === 'unacceptable' && f.category !== 'design_intent_uncertain') {
-    return result('unacceptable', 'explicit_unacceptable', '正常展示或必要近景已有高置信度不可接受损伤证据；不考虑将来修复的可能。')
-  }
-  if (visibleDamage.has(f.category) && f.impact === 'major') {
-    return result('unacceptable', 'major_visible_damage', '已确认严重的结构或外观损伤，且不是极端放大伪差，超出原样接受范围。')
-  }
-  if (visibleDamage.has(f.category) && f.impact === 'moderate') {
-    if (a.display === 'presentation') return result('unacceptable', 'presentation_damage', '正常成品展示中已确认中度实际损伤；仍能识别或可以修复不再作为保留理由。')
-    if (a.importance === 'critical') return result('unacceptable', 'critical_detail_damage', '必要关键部位近景中已确认中度实际损伤，超出原样接受范围；不要求整件模型完全失去识别。')
-  }
+  const hard=confirmedDamageRejection(f,a)
+  if(hard)return result('unacceptable',hard.code,hard.reason)
   if (a.importance === 'secondary' && f.impact === 'minor' && minorCosmetic.has(f.category) && a.impact !== 'unacceptable') {
     return result('acceptable', 'minor_secondary_cosmetic', '非关键部位的轻微局部色边、清晰度或材质瑕疵，按原样接受，不以修复为通过前提。')
   }
@@ -204,18 +231,8 @@ export function classifyAsIs(evaluation: GalleryEvaluation, resourceOverride?: M
   }
   // Require an explicit saved whole-asset impact judgement, not a count of moderate defects.
   const cumulative = assessment?.cumulativeDamage
-  if (cumulative?.unacceptable && Array.isArray(cumulative.findingIds)) {
-    const combined = findings.filter(f => cumulative.findingIds.includes(f.findingId))
-    const valid = hasText(cumulative.reason) && combined.length === cumulative.findingIds.length && new Set(combined.map(f => f.groupId)).size >= 2
-      && combined.every(f => f.evidenceValid && f.confidence !== null && f.confidence >= 0.8
-        && ['borderline', 'unacceptable'].includes(f.acceptability)
-        && assessments.some(a => a.findingId === f.findingId && a.disposition === 'defect' && a.display !== 'extreme_closeup' && a.impact !== 'cosmetic')
-        && originalFindings.some(o => o.findingId === f.findingId && o.status === 'confirmed' && o.impact !== 'minor' && visibleDamage.has(o.category)))
-    if (valid) {
-      add('confirmed_cumulative_damage', `已有去重后的独立真实损伤及整体影响结论：${cumulative.reason}`)
-      supportingFindingIds.push(...combined.map(f => f.findingId))
-    }
-  }
+  const cumulativeRule=assessment?confirmedCumulativeRejection(assessment,originalFindings,new Set(findings.filter(f=>f.evidenceValid&&['borderline','unacceptable'].includes(f.acceptability)).map(f=>f.findingId))):null
+  if(cumulativeRule){add('confirmed_cumulative_damage','已有去重后的独立真实损伤及整体影响结论：'+cumulativeRule.reason);supportingFindingIds.push(...cumulativeRule.findingIds)}
   let decision: AsIsDecision
   // Rejection always wins over unrelated execution or coverage failures.
   if (supportingFindingIds.length || material.action === 'reject') {

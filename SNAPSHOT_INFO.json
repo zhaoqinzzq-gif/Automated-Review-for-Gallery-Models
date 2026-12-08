@@ -1,22 +1,26 @@
 {
-  "snapshot": "2026-10-29-before-proposed-skin-scoring",
-  "baseCommit": "eddee5e1dc26e9ca57eaadd0b4536339879012d1",
-  "skinPolicyEnabled": false,
-  "new100PointSkinFormulaImplemented": false,
+  "snapshot": "2026-12-08-current-public-demo",
+  "previousPublicCommit": "628c34c69c3d515b9bc1c1670d5cdf2b90250796",
+  "appealFormulaVersion": "2026-11-06-evidence-appeal-v6",
+  "skinHealthPolicyVersion": "2026-10-29-skin-health-100-v1",
+  "skinPolicyEnabled": true,
+  "skinHealthMinimum": 95,
+  "componentVersion": "1.6.0",
   "gardenUpdated": false,
   "userDataIncluded": false,
-  "buildValidation": {
+  "privateControlIncluded": false,
+  "scope": "Public source sync only; no AI calls, historical rescoring, installer publication or deployment.",
+  "validation": {
     "node": "24.14.0",
-    "npm": "11.9.0",
-    "frontend": "passed",
-    "standaloneLocalAgent": "passed",
-    "publicAndPrivateProductionBuilds": "byte-identical"
-  },
-  "offlineTests": {
-    "smokeChecks": 35,
-    "boundedReviewScenarios": 13,
-    "sourceSkinChecks": 16,
-    "rigImportChecks": 4
-  },
-  "runtimeVerification": "No new AI calls or browser/GPU acceptance test in this source-backup task."
+    "frontendBuild": "passed",
+    "standaloneAgentBuild": "passed",
+    "productionBuildEquivalentToLocalSource": true,
+    "offlineRuleTests": 232,
+    "offlineConcurrencyTests": 5,
+    "offlineBoundedReviewScenarios": 19,
+    "scoreDetailsUi": "passed",
+    "agentCompatibility": "passed",
+    "privacyGuardCases": 12,
+    "liveAiOrNativeInstallerTests": false
+  }
 }

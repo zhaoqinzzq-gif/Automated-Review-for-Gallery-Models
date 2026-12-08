@@ -1,4 +1,4 @@
-export const minimumPassAppeal = 0.87
+export const minimumPassAppeal = 0.90
 export type AppealAdmission = { score:number|null; threshold:number; eligible:boolean; reason:string }
 export function appealAdmission(value:unknown):AppealAdmission {
   const valid=typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1

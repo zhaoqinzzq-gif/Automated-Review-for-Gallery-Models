@@ -88,3 +88,4 @@ export async function runFocusedReview(input: AiGalleryJudgeInput, images: Recor
   for (const entry of entries) if (entry.screenshot) entry.screenshot.modelUrl = input.modelUrl
   return { evaluation, model: scored.model }
 }
+

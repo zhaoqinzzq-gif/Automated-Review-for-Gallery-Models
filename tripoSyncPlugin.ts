@@ -1,8 +1,10 @@
+import { discoverAnimations, selectAnimations, downloadAnimation } from './tripoAnimations.ts'
+import { combineAnimations } from './animationAssembly.ts'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import { downloadInputImages, selectPrimaryInputImage, type InputImagesResult } from './tripoInputImages.ts'
@@ -12,6 +14,9 @@ const execFileAsync = promisify(execFile)
 const defaultCliPath = path.join(process.env.LOCALAPPDATA || process.env.USERPROFILE || '.', 'Gen3DEvalControl', 'app', 'runtime', 'win32-x64', 'tripo-account.exe')
 
 type SyncRequest = {
+  animationMode?: 'none' | 'all' | 'selected'
+  animationIds?: string[]
+  animationFingerprint?: string
   projectId?: string
   projectName?: string
   operatorId?: string
@@ -22,6 +27,8 @@ export type ImportRecord = Partial<InputImagesResult> & {
   projectName: string
   operatorId?: string
   fileName: string
+  animationSelectionKey?: string
+  animationSources?: Array<{ id: string; name: string; clips: Array<{name:string;duration:number;tracks:number}> }>
   importedAt: string
 }
 
@@ -101,6 +108,11 @@ export function tripoSyncPlugin(env: Record<string, string>): Plugin {
   return {
     name: 'tripo-project-sync',
     configureServer(server) {
+      server.middlewares.use('/api/tripo/animations', async (request, response) => {
+        if(request.method!=='GET')return sendJson(response,405,{ok:false,error:'method not allowed'})
+        try {const url=new URL(request.url??'/', 'http://localhost');const {catalog}=await discoverAnimations(url.searchParams.get('projectId')??'');sendJson(response,200,{ok:true,...catalog})}
+        catch(error){sendJson(response,400,{ok:false,error:error instanceof Error?error.message:'动画查询失败，不能当作无动画。'})}
+      })
       server.middlewares.use('/api/tripo/projects', async (request, response) => {
         if (request.method !== 'GET') return sendJson(response, 405, { ok: false, error: 'method not allowed' })
         try {
@@ -141,22 +153,42 @@ export function tripoSyncPlugin(env: Record<string, string>): Plugin {
           if (operatorId === project.operator?.operator_id && project.operator?.status && project.operator.status !== 'success') {
             throw new Error(`Project operator is not ready: ${project.operator.status}`)
           }
+          const mode=body.animationMode??'all'
+          if(!['none','all','selected'].includes(mode))throw Error('动画导入模式无效。')
+          let discovery:Awaited<ReturnType<typeof discoverAnimations>>|undefined
+          if(mode!=='none'){
+            discovery=await discoverAnimations(projectId)
+            if(discovery.catalog.operatorId!==operatorId||(body.animationFingerprint!==undefined&&body.animationFingerprint!==discovery.catalog.fingerprint))throw Error('动画列表或模型版本已变化，请重新查询动画后导入。')
+          }
+          const selected=discovery?selectAnimations(discovery.catalog,mode,body.animationIds):[]
+          const selectionKey=selected.length?createHash('sha256').update(JSON.stringify({version:1,ids:selected.map(e=>e.id).sort(),operatorId})).digest('hex'):undefined
           const records = readImportRecords(modelDir)
-          const existing = records.find(item => item.projectId === projectId && item.operatorId === operatorId && fs.existsSync(path.join(modelDir,item.fileName)))
+          const existing = records.find(item => item.projectId === projectId && item.operatorId === operatorId && item.animationSelectionKey === selectionKey && fs.existsSync(path.join(modelDir,item.fileName)))
           if (existing) {
             const stat = fs.statSync(path.join(modelDir, existing.fileName))
             const imageResult = await withInputImages(existing)
-            return sendJson(response, 200, { ok: true, alreadyImported: true, operatorId, fileName: existing.fileName, fileSize: stat.size, ...imageResult })
+            return sendJson(response, 200, { ok: true, alreadyImported: true, operatorId, fileName: existing.fileName, fileSize: stat.size, animationSources: existing.animationSources, ...imageResult })
           }
 
           const baseName = `z-tripo-${projectId.slice(0, 8)}-${safeName(projectName)}`
           const temporaryPath = path.join(modelDir, `.tripo-download-${projectId}-${randomUUID()}.tmp`)
           try {
             removeFailedOutput(temporaryPath)
-            await runCli(cliPath, ['export', projectId, '--operator-id', operatorId, '--output', temporaryPath])
+            let animationSources:ImportRecord['animationSources']
+            if(selected.length&&discovery){
+              // CLI operator downloads can return only rig bytes. Export a base GLB, then attach selected existing assets.
+              const downloaded=[]
+              for(const entry of selected)downloaded.push({entry,bytes:await downloadAnimation(discovery.urls.get(entry.id)!)})
+              await runCli(cliPath,['export',projectId,'--format','glb','--with-animation','--output',temporaryPath])
+              const after=await discoverAnimations(projectId)
+              if(after.catalog.fingerprint!==discovery.catalog.fingerprint)throw Error('导出期间项目版本已变化，已取消本次导入，请重新查询。')
+              const combined=combineAnimations(fs.readFileSync(temporaryPath),downloaded)
+              fs.writeFileSync(temporaryPath,combined.bytes)
+              animationSources=combined.reports
+            }else await runCli(cliPath, ['export', projectId, '--operator-id', operatorId, '--output', temporaryPath])
             if (!fs.existsSync(temporaryPath)) throw new Error('Tripo download completed without producing a model file')
             const extension = detectModelExtension(temporaryPath)
-            let fileName = baseName + extension
+            let fileName = baseName + (selectionKey ? '-anim-'+selectionKey.slice(0,10) : '') + extension
             let outputPath = path.join(modelDir, fileName)
             if (fs.existsSync(outputPath)) {
               fileName = baseName + '-op-' + operatorId.slice(0,12) + extension
@@ -179,11 +211,13 @@ export function tripoSyncPlugin(env: Record<string, string>): Plugin {
               projectName,
               operatorId,
               fileName,
+              animationSelectionKey: selectionKey,
+              animationSources,
               importedAt: new Date().toISOString(),
             }
             writeImportRecords(modelDir, [nextRecord, ...readImportRecords(modelDir).filter((item) => item.fileName !== nextRecord.fileName)])
             const imageResult = await withInputImages(nextRecord)
-            sendJson(response, 200, { ok: true, alreadyImported: false, operatorId, fileName, fileSize: stat.size, ...imageResult })
+            sendJson(response, 200, { ok: true, alreadyImported: false, operatorId, fileName, fileSize: stat.size, animationSources, ...imageResult })
           } catch (downloadError) {
             removeFailedOutput(temporaryPath)
             throw downloadError

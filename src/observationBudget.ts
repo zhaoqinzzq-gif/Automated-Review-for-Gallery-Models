@@ -1,5 +1,8 @@
 export const observationBudgetVersion = '2026-10-21-bounded-v1'
-export const observationLimits = Object.freeze({ planning: 1, normal: 8, opening: 2, scoring: 1, normalTargets: 4, perTarget: 2, total: 12, timeoutMs: 90000 })
+export const observationLimits = Object.freeze({ planning: 1, normal: 8, opening: 2, scoring: 1, normalTargets: 4, perTarget: 2, total: 12, timeoutMs: 120000 })
+// Submission and result retrieval each have their own local deadline.
+// The upstream AI deadline remains 120s; this guard also includes local transport.
+export const observationTransportTimeoutMs = observationLimits.timeoutMs + 45000
 export type ObservationPool = 'planning' | 'normal' | 'opening' | 'scoring'
 export type ObservationBudget = { version: string; limits: typeof observationLimits; used: Record<ObservationPool, number>; requests: Array<{ pool: ObservationPool; targetId?: string; stage: string; status: 'started' | 'success' | 'error'; message?: string }> }
 export function createObservationBudget(): ObservationBudget {
